@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use wail::{Mode, Options, Palette, SlotOrder, decode_file, generate};
 
 const O_NONBLOCK: i32 = 0o4000;
+const O_NOCTTY: i32 = 0o400;
 const MAX_DIM: u32 = 256;
 
 pub fn run(a: &Args) -> Result<(), String> {
@@ -157,7 +158,7 @@ fn write_terminals(pts_dir: &Path, uid: u32, data: &[u8]) {
         }
         if let Ok(mut f) = OpenOptions::new()
             .write(true)
-            .custom_flags(O_NONBLOCK)
+            .custom_flags(O_NONBLOCK | O_NOCTTY)
             .open(entry.path())
         {
             let _ = f.write_all(data);
@@ -230,6 +231,29 @@ mod tests {
         fs::write(dir.join("3"), "").unwrap();
         write_terminals(&dir, current_uid().wrapping_add(1), b"seq");
         assert!(fs::read(dir.join("3")).unwrap().is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn stalled_fifo_does_not_block() {
+        let dir = scratch("fifo");
+        let fifo = dir.join("5");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.unwrap().success());
+        fs::write(dir.join("6"), "").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let d = dir.clone();
+        std::thread::spawn(move || {
+            write_terminals(&d, current_uid(), b"seq");
+            let _ = tx.send(());
+        });
+        let finished = rx.recv_timeout(std::time::Duration::from_secs(2));
+        if finished.is_err() {
+            // Unblock the stuck writer so the test process can exit cleanly.
+            let _ = fs::File::open(&fifo);
+        }
+        assert!(finished.is_ok(), "write_terminals blocked on a FIFO");
+        assert_eq!(fs::read(dir.join("6")).unwrap(), b"seq");
         fs::remove_dir_all(&dir).unwrap();
     }
 
