@@ -66,7 +66,7 @@ pub fn parse(argv: impl Iterator<Item = OsString>) -> Result<Action, String> {
                 _ => return Err(format!("unknown flag --{name}")),
             }
         } else if let Some(shorts) = s.strip_prefix('-').filter(|r| !r.is_empty()) {
-            for c in shorts.chars() {
+            for (idx, c) in shorts.char_indices() {
                 match c {
                     'h' => return Ok(Action::Help),
                     'V' => return Ok(Action::Version),
@@ -75,6 +75,9 @@ pub fn parse(argv: impl Iterator<Item = OsString>) -> Result<Action, String> {
                     'q' => a.quiet = true,
                     'n' | 'e' => {}
                     'i' => {
+                        if idx + 1 != shorts.len() {
+                            return Err("-i must be last in a flag group".into());
+                        }
                         image = Some(argv.next().ok_or("-i needs a value")?);
                     }
                     _ => return Err(format!("unknown flag -{c}")),
@@ -125,6 +128,18 @@ mod tests {
         assert!(a.ansi && a.print && a.json);
         assert_eq!(a.out, Some("o".into()));
         assert_eq!(a.templates, Some("t".into()));
+    }
+
+    #[test]
+    fn i_last_in_group_works() {
+        assert_eq!(run(&["-qi", "x.png"]).image, PathBuf::from("x.png"));
+    }
+
+    #[test]
+    fn i_not_last_in_group_is_error() {
+        let e = p(&["-iq", "x.png"]).unwrap_err();
+        assert!(e.contains("-i must be last in a flag group"));
+        assert!(p(&["-ifoo.png"]).is_err());
     }
 
     #[test]
