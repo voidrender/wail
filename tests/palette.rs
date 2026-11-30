@@ -272,3 +272,30 @@ fn cursor_equals_foreground_equals_color7() {
         assert_eq!(p.colors[7], p.foreground);
     }
 }
+
+#[test]
+fn twotone_keeps_its_red_in_both_modes() {
+    let red = Rgb {
+        r: 0xc0,
+        g: 0x30,
+        b: 0x30,
+    }
+    .to_lab()
+    .to_lch();
+    let img = load("pal-twotone.png");
+    for mode in [Mode::Dark, Mode::Light] {
+        let p = generate(
+            &img,
+            &Options {
+                mode,
+                order: SlotOrder::Wallpaper,
+            },
+        );
+        let kept = p.colors[1..7].iter().any(|c| {
+            let lch = c.to_lab().to_lch();
+            hue_diff(lch.h, red.h) <= 15.0 && lch.c >= 0.08
+        });
+        let hex: Vec<String> = p.colors[1..7].iter().map(|c| c.hex()).collect();
+        assert!(kept, "{mode:?}: no red accent in {}", hex.join(" "));
+    }
+}

@@ -112,14 +112,16 @@ pub(super) fn background(src: Lab, mode: Mode) -> Rgb {
     }
 }
 
-/// The six highest-scoring clusters other than the background, skipping any
-/// within [`ACCENT_MIN_DIST`] of one already taken. Missing accents are made
-/// by rotating the strongest accent's hue in 60° steps.
+/// The six highest-scoring clusters, skipping any within [`ACCENT_MIN_DIST`]
+/// of one already taken. The background's cluster competes only when its
+/// chroma is at least [`BG_MAX_C`] (ruling R13), because the clamp strips its
+/// color from the background. Missing accents are made by rotating the
+/// strongest accent's hue in 60° steps.
 pub(super) fn pick_accents(clusters: &[Cluster], bg_idx: usize) -> [Accent; 6] {
     let mut candidates: Vec<&Cluster> = clusters
         .iter()
         .enumerate()
-        .filter(|&(i, _)| i != bg_idx)
+        .filter(|&(i, c)| i != bg_idx || c.centroid.to_lch().c >= BG_MAX_C)
         .map(|(_, c)| c)
         .collect();
     if candidates.is_empty() {
