@@ -54,9 +54,10 @@ pub fn run(a: &Args) -> Result<(), String> {
             .ok()
             .map(|d| d.join("wal/templates")),
     };
-    if let Some(dir) = templates {
-        render_templates(&palette, &wallpaper, &dir, &out, a.quiet)?;
-    }
+    let template_result = match templates {
+        Some(dir) => render_templates(&palette, &wallpaper, &dir, &out, a.quiet),
+        None => Ok(()),
+    };
 
     if !a.skip_sequences {
         write_terminals(Path::new("/dev/pts"), current_uid(), sequences.as_bytes());
@@ -64,7 +65,7 @@ pub fn run(a: &Args) -> Result<(), String> {
     if !a.quiet {
         print_swatches(&palette);
     }
-    Ok(())
+    template_result
 }
 
 /// `$<xdg>` if set and non-empty, else `$HOME/<fallback>`.
@@ -118,6 +119,7 @@ fn render_templates(
             eprintln!("wail: {}: {msg}", path.display());
         }
     };
+    let mut first_error = None;
     for path in paths {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             warn(&path, &"file name is not valid UTF-8, skipped");
@@ -134,11 +136,15 @@ fn render_templates(
             }
         };
         match palette.render_template(&text, wallpaper) {
-            Ok(rendered) => write_atomic(&out.join(name), rendered.as_bytes())?,
+            Ok(rendered) => {
+                if let Err(e) = write_atomic(&out.join(name), rendered.as_bytes()) {
+                    first_error.get_or_insert(e);
+                }
+            }
             Err(e) => warn(&path, &e),
         }
     }
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }
 
 /// Writes `data` to every `<pts_dir>/<digits>` owned by `uid`. Opens are

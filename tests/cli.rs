@@ -299,3 +299,19 @@ fn help_and_version() {
         concat!("wail ", env!("CARGO_PKG_VERSION"), "\n")
     );
 }
+
+#[test]
+fn template_write_failure_still_finishes_other_work() {
+    let env = Env::new("tmpl-write-fail");
+    let t = env.templates();
+    fs::create_dir_all(&t).unwrap();
+    fs::write(t.join("a.conf"), "{color1}").unwrap();
+    fs::write(t.join("b.conf"), "{color2}").unwrap();
+    // A directory with the target's name makes the rename of a.conf fail.
+    fs::create_dir_all(env.cache().join("a.conf")).unwrap();
+    let o = env.run(&["-i", &fixture("pal-plasma.png"), "-s"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("a.conf"));
+    assert!(env.cache().join("b.conf").is_file());
+    assert!(String::from_utf8_lossy(&o.stdout).contains('#'));
+}
