@@ -1,3 +1,4 @@
+mod cluster;
 mod color;
 mod decode;
 mod image;
