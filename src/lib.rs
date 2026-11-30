@@ -2,6 +2,7 @@ mod cluster;
 mod color;
 mod decode;
 mod image;
+mod output;
 mod palette;
 
 pub use color::{Lab, Lch, Rgb, contrast, hue_diff};
