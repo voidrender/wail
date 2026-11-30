@@ -95,8 +95,8 @@ Exit status is 0 on success and non-zero if the image cannot be read or decoded,
 
 Written to the output directory on a normal run:
 
-- `colors.json`, matching pywal's schema exactly: `wallpaper` (absolute path), `alpha` (`"100"`), `special` with `background`, `foreground`, `cursor`, and `colors` with `color0` through `color15`. Hex values use the `#RRGGBB` form. wraith's TUI reads this file with serde, so key names must match.
-- `colors`: sixteen lines, one `#RRGGBB` per line.
+- `colors.json`, matching pywal's schema exactly: `wallpaper` (absolute path), `alpha` (`"100"`), `special` with `background`, `foreground`, `cursor`, and `colors` with `color0` through `color15`. Hex values use the lowercase `#rrggbb` form. wraith's TUI reads this file with serde, so key names must match.
+- `colors`: sixteen lines, one `#rrggbb` per line.
 - `sequences`: the OSC escape sequences, in the same format pywal writes (`ESC ] 4 ; n ; #hex ESC \` for each slot, then OSC 10, 11, 12 for foreground, background, cursor, and OSC 13 for the mouse foreground). Shells can `cat` this file at startup to apply the palette.
 - One rendered file per template found in the template directory, written to the output directory under the same filename.
 
@@ -109,7 +109,7 @@ Files are written atomically (write to a temporary file in the same directory, t
 wail renders the subset of pywal's Python `str.format` syntax that real templates use:
 
 - Names: `color0` through `color15`, `background`, `foreground`, `cursor`, `wallpaper`, `alpha`.
-- Color modifiers: none (`#RRGGBB`), `.strip` (`RRGGBB`), `.rgb` (`R,G,B` in decimal), `.rgba` (`R,G,B,A` with A as a 0 to 1 decimal from `alpha`), `.xrgba` (`RR/GG/BB/ff`), `.red`, `.green`, `.blue` (each as a 0 to 1 decimal).
+- Color modifiers, matching pywal's `Color` class in `pywal/util.py`: none (`#rrggbb`), `.strip` (`rrggbb`), `.rgb` (`R,G,B` in decimal), `.rgba` (`rgba(R,G,B,1.0)`, where the last value is `alpha` divided by 100 and printed like a Python float), `.xrgba` (`rr/gg/bb/ff`), `.alpha` (`[100]#rrggbb`).
 - `{{` and `}}` render as literal `{` and `}`.
 
 wraith's templates use only names, `.strip`, `.rgb`, and brace escapes.
