@@ -1,4 +1,5 @@
+mod cli;
+
 fn main() {
-    eprintln!("usage: wail <image>");
-    std::process::exit(2);
+    std::process::exit(cli::main(std::env::args_os().skip(1)));
 }
