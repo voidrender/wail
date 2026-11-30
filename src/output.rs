@@ -81,21 +81,7 @@ fn escape_json(s: &str, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Rgb;
-
-    fn fixed() -> Palette {
-        let colors = std::array::from_fn(|i| Rgb {
-            r: (i * 16) as u8,
-            g: 0,
-            b: (255 - i * 16) as u8,
-        });
-        Palette {
-            colors,
-            background: colors[0],
-            foreground: colors[7],
-            cursor: colors[7],
-        }
-    }
+    use crate::test_support::fixed;
 
     #[test]
     fn json_layout_matches_pywal() {

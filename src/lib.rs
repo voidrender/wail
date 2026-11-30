@@ -4,11 +4,15 @@ mod decode;
 mod image;
 mod output;
 mod palette;
+mod template;
+#[cfg(test)]
+mod test_support;
 
 pub use color::{Lab, Lch, Rgb, contrast, hue_diff};
 pub use decode::{decode_bytes, decode_file};
 pub use image::Image;
 pub use palette::{Mode, Options, Palette, SlotOrder, generate, generate_debug};
+pub use template::TemplateError;
 
 #[doc(hidden)]
 pub mod __internal {
