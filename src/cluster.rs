@@ -1,4 +1,4 @@
-use crate::{Image, Lab, Rgb};
+use crate::{Image, Lab};
 
 #[derive(Clone, Copy, Debug)]
 #[allow(dead_code)]
@@ -7,35 +7,45 @@ pub(crate) struct Cluster {
     pub share: f32,
 }
 
-/// Distinct pixel colors in OKLab with their counts, ordered by `Rgb`.
+/// Pixel colors bucketed to 5 bits per channel, ordered by bin key
+/// `(r >> 3, g >> 3, b >> 3)`. Each entry is the count-weighted mean OKLab of
+/// the pixels in its bin, with the pixel count as weight. At most 32768
+/// entries, however large the image.
 #[allow(dead_code)]
 pub(crate) fn histogram(image: &Image) -> Vec<(Lab, u32)> {
-    // Packed keys sort in the same order as `Rgb` and compare in one op.
-    let mut keys: Vec<u32> = image
-        .pixels
-        .iter()
-        .map(|p| u32::from(p.r) << 16 | u32::from(p.g) << 8 | u32::from(p.b))
-        .collect();
-    keys.sort_unstable();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < keys.len() {
-        let key = keys[i];
-        let run = keys[i..].iter().take_while(|&&k| k == key).count();
-        let rgb = Rgb {
-            r: (key >> 16) as u8,
-            g: (key >> 8) as u8,
-            b: key as u8,
-        };
-        out.push((rgb.to_lab(), run as u32));
-        i += run;
+    const BINS: usize = 1 << 15;
+    let mut counts = vec![0u32; BINS];
+    let mut sums = vec![[0.0f64; 3]; BINS];
+    for p in &image.pixels {
+        let bin = usize::from(p.r >> 3) << 10 | usize::from(p.g >> 3) << 5 | usize::from(p.b >> 3);
+        let lab = p.to_lab();
+        counts[bin] += 1;
+        let s = &mut sums[bin];
+        s[0] += f64::from(lab.l);
+        s[1] += f64::from(lab.a);
+        s[2] += f64::from(lab.b);
     }
-    out
+    counts
+        .iter()
+        .zip(&sums)
+        .filter(|&(&n, _)| n > 0)
+        .map(|(&n, s)| {
+            let n_f = f64::from(n);
+            let lab = Lab {
+                l: (s[0] / n_f) as f32,
+                a: (s[1] / n_f) as f32,
+                b: (s[2] / n_f) as f32,
+            };
+            (lab, n)
+        })
+        .collect()
 }
 
 /// Stop iterating once no center moves more than this (OKLab units, about a
 /// quarter of a just-noticeable difference). Tail iterations past this point
-/// only shuffle boundary samples and cost most of the runtime.
+/// only shuffle boundary samples and cost most of the runtime. This replaces
+/// the "no assignment changes" rule (controller ruling R11), which noisy
+/// gradients rarely reach within 20 passes.
 const CONVERGED: f32 = 0.005;
 
 /// For each center, half the distance to its nearest other center.
@@ -197,7 +207,7 @@ pub(crate) fn kmeans(samples: &[(Lab, u32)], k: usize) -> Vec<Cluster> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decode_file;
+    use crate::{Rgb, decode_file};
 
     fn plasma() -> Image {
         decode_file(std::path::Path::new("tests/fixtures/pal-plasma.png"), 256).unwrap()
@@ -232,18 +242,33 @@ mod tests {
     }
 
     #[test]
-    fn histogram_counts_sorted_by_rgb() {
-        let mut pixels = solid(5, 5, 5, 2);
-        pixels.extend(solid(1, 1, 1, 3));
+    fn histogram_bins_near_colors() {
+        let img = Image {
+            width: 2,
+            height: 1,
+            pixels: vec![Rgb { r: 0, g: 0, b: 0 }, Rgb { r: 7, g: 7, b: 7 }],
+        };
+        let h = histogram(&img);
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0].1, 2);
+    }
+
+    #[test]
+    fn histogram_orders_by_bin_key() {
+        let mut pixels = solid(200, 0, 0, 2);
+        pixels.extend(solid(8, 0, 0, 3));
         let img = Image {
             width: 5,
             height: 1,
             pixels,
         };
         let h = histogram(&img);
-        assert_eq!(h.len(), 2);
         assert_eq!((h[0].1, h[1].1), (3, 2));
-        assert_eq!(h[0].0, Rgb { r: 1, g: 1, b: 1 }.to_lab());
+    }
+
+    #[test]
+    fn histogram_bin_count_bounded() {
+        assert!(histogram(&plasma()).len() <= 32768);
     }
 
     #[test]
