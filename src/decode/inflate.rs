@@ -367,10 +367,13 @@ fn copy_match(out: &mut Vec<u8>, d: usize, len: usize) {
         let b = out[start];
         out.resize(out.len() + len, b);
     } else {
-        out.reserve(len);
-        for k in 0..len {
-            let b = out[start + k];
-            out.push(b);
+        let mut left = len;
+        let mut chunk = d;
+        while left > 0 {
+            let n = chunk.min(left);
+            out.extend_from_within(start..start + n);
+            left -= n;
+            chunk *= 2;
         }
     }
 }
