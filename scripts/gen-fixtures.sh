@@ -57,7 +57,7 @@ magick base.ppm -alpha set -channel A -fx '(i<34&&j<23)?0:1' +channel -colors 20
   "${PNGOPTS[@]}" PNG8:pal8-trns.png
 png base.ppm rgb8-adam7 2 8 -interlace PNG
 png base.ppm gray1-adam7 0 1 "${GRAY[@]}" -dither FloydSteinberg -colors 2 -interlace PNG
-png base.ppm tiny-1x1 2 8 -crop 1x1+0+0 +repage
+png base.ppm png-tiny-1x1 2 8 -crop 1x1+0+0 +repage
 png base.ppm small-7x3-adam7 2 8 -crop 7x3+0+0 +repage -interlace PNG
 
 # JPEG writers.
@@ -96,10 +96,22 @@ cjpeg -quality 85 -outfile pal-plasma.jpg .tmp-pal.ppm
 rm -f .tmp-pal.ppm
 
 # Reference decodes.
-# Corrupt files get no reference. The synthetic palette PNGs are skipped
-# too (flat, gray, bw, twotone) and pal-plasma-dark.png to keep the fixture directory under 2 MB.
+# PNG and JPEG references share the X.ppm namespace, so a stem must not exist
+# as both. pal-plasma is the one exception: its PNG gets no reference and
+# pal-plasma.ppm is the JPEG's reference. trunc is also allowed because
+# neither trunc file has a reference.
 for f in *.png; do
-  case $f in trunc.png|badcrc.png|pal-flat.png|pal-gray.png|pal-bw.png|pal-twotone.png|pal-plasma-dark.png) continue ;; esac
+  b=${f%.png}
+  if [ -e "$b.jpg" ] && [ "$b" != pal-plasma ] && [ "$b" != trunc ]; then
+    echo "stem $b exists as both .png and .jpg" >&2
+    exit 1
+  fi
+done
+# Skipped PNGs: trunc and badcrc (corrupt), pal-plasma (palette-only, see
+# above), and pal-flat, pal-gray, pal-bw, pal-twotone, pal-plasma-dark
+# (palette-only, skipped to keep the fixture directory under 2 MB).
+for f in *.png; do
+  case $f in trunc.png|badcrc.png|pal-plasma.png|pal-flat.png|pal-gray.png|pal-bw.png|pal-twotone.png|pal-plasma-dark.png) continue ;; esac
   ppm "$f" "${f%.png}.ppm"
 done
 for f in *.jpg; do
@@ -169,7 +181,7 @@ expect = {
  "gray16": (16,0,0), "graya8": (8,4,0),
  "pal1": (1,3,0), "pal2": (2,3,0), "pal4": (4,3,0), "pal8": (8,3,0),
  "pal8-trns": (8,3,0), "rgb8-adam7": (8,2,1), "gray1-adam7": (1,0,1),
- "tiny-1x1": (8,2,0), "small-7x3-adam7": (8,2,1),
+ "png-tiny-1x1": (8,2,0), "small-7x3-adam7": (8,2,1),
 }
 bad = []
 for n, (bd, ct, il) in expect.items():
@@ -183,7 +195,7 @@ if b"tRNS" not in b:
     bad.append("pal8-trns: no tRNS chunk")
 if b"PLTE" not in open(d + "pal8.png", "rb").read():
     bad.append("pal8: no PLTE")
-dims = {"tiny-1x1": (1,1), "small-7x3-adam7": (7,3)}
+dims = {"png-tiny-1x1": (1,1), "small-7x3-adam7": (7,3)}
 for n, wh in dims.items():
     b = open(d + n + ".png", "rb").read()
     if struct.unpack(">II", b[16:24]) != wh:
