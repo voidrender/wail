@@ -299,3 +299,47 @@ fn twotone_keeps_its_red_in_both_modes() {
         assert!(kept, "{mode:?}: no red accent in {}", hex.join(" "));
     }
 }
+
+fn mix(parts: &[(Rgb, usize)]) -> Image {
+    let pixels: Vec<Rgb> = parts
+        .iter()
+        .flat_map(|&(c, n)| std::iter::repeat_n(c, n))
+        .collect();
+    Image {
+        width: pixels.len() as u32,
+        height: 1,
+        pixels,
+    }
+}
+
+#[test]
+fn bright_pairs_stay_distinct_near_black_and_white() {
+    let white = Rgb {
+        r: 255,
+        g: 255,
+        b: 255,
+    };
+    let black = Rgb { r: 0, g: 0, b: 0 };
+    let red = Rgb {
+        r: 220,
+        g: 30,
+        b: 30,
+    };
+    let blue = Rgb {
+        r: 30,
+        g: 60,
+        b: 220,
+    };
+    let images = [
+        mix(&[(white, 50), (red, 25), (black, 25)]),
+        mix(&[(white, 40), (red, 20), (blue, 20), (black, 20)]),
+        mix(&[(black, 50), (red, 25), (white, 25)]),
+    ];
+    for (n, img) in images.iter().enumerate() {
+        for o in MODES {
+            let p = generate(img, &o);
+            check_contrast(&p, o.mode == Mode::Light);
+            assert_distinct(&p, &format!("image {n} {o:?}"));
+        }
+    }
+}

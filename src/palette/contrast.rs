@@ -3,9 +3,9 @@
 
 use super::select::{Accent, rotate_toward};
 use super::{
-    ACCENT_CONTRAST, ACCENT_MAX_L_DARK, ACCENT_MIN_FINAL_DIST, ACCENT_MIN_L_LIGHT, ANSI_ANCHORS,
-    ANSI_MAX_DRIFT, BRIGHT_C_SCALE, BRIGHT_CONTRAST, BRIGHT_L_STEP, C15_L_STEP, DIM_CONTRAST_MAX,
-    DIM_CONTRAST_MIN, FG_L_DARK, FG_L_LIGHT, FG_MAX_C, Mode, Options, SlotOrder, TEXT_CONTRAST,
+    ACCENT_CONTRAST, ACCENT_MIN_FINAL_DIST, ANSI_ANCHORS, ANSI_MAX_DRIFT, BRIGHT_C_SCALE,
+    BRIGHT_CONTRAST, BRIGHT_L_STEP, C15_L_STEP, DIM_CONTRAST_MAX, DIM_CONTRAST_MIN, FG_L_DARK,
+    FG_L_LIGHT, FG_MAX_C, Mode, Options, SlotOrder, TEXT_CONTRAST,
 };
 use crate::{Lch, Rgb, contrast, hue_diff};
 
@@ -76,10 +76,6 @@ pub(crate) fn fit_contrast(c: Lch, bg: Rgb, min: f32, max: f32, mode: Mode) -> L
 /// Fits an accent to the accent contrast. In `--ansi` order it also keeps
 /// the final hue within [`ANSI_MAX_DRIFT`] of `anchor`.
 fn fit_accent(mut lch: Lch, bg: Rgb, mode: Mode, anchor: Option<f32>) -> Lch {
-    lch.l = match mode {
-        Mode::Dark => lch.l.min(ACCENT_MAX_L_DARK),
-        Mode::Light => lch.l.max(ACCENT_MIN_L_LIGHT),
-    };
     let mut fitted = fit_contrast(lch, bg, ACCENT_CONTRAST, f32::INFINITY, mode);
     if let Some(anchor) = anchor {
         for _ in 0..36 {
@@ -92,7 +88,31 @@ fn fit_accent(mut lch: Lch, bg: Rgb, mode: Mode, anchor: Option<f32>) -> Lch {
             fitted = fit_contrast(lch, bg, ACCENT_CONTRAST, f32::INFINITY, mode);
         }
     }
-    fitted
+    keep_headroom(fitted, mode)
+}
+
+/// Does the rounded color leave a full [`BRIGHT_L_STEP`] of OKLab lightness
+/// before white (dark mode) or black (light mode)? Without it, the bright
+/// pair can't be visibly lighter (or darker).
+fn has_headroom(rgb: Rgb, mode: Mode) -> bool {
+    let l = rgb.to_lab().l;
+    match mode {
+        Mode::Dark => l <= 1.0 - BRIGHT_L_STEP,
+        Mode::Light => l >= BRIGHT_L_STEP,
+    }
+}
+
+/// Moves an accent toward the background until its rounded color has
+/// headroom for its bright pair. It starts within one bright step of the
+/// extreme, so its contrast stays far above the accent minimum.
+fn keep_headroom(mut c: Lch, mode: Mode) -> Lch {
+    for _ in 0..100 {
+        if has_headroom(c.to_rgb(), mode) {
+            break;
+        }
+        c.l = (c.l - away(mode) * NUDGE_L).clamp(0.0, 1.0);
+    }
+    c
 }
 
 /// Nudges accents away from the background (then around the hue wheel, as a
@@ -100,10 +120,6 @@ fn fit_accent(mut lch: Lch, bg: Rgb, mode: Mode, anchor: Option<f32>) -> Lch {
 /// [`ACCENT_MIN_FINAL_DIST`]. Moving away from the background only raises
 /// contrast.
 fn separate(accents: &mut [Lch; 6], bg: Rgb, mode: Mode) {
-    let limit = match mode {
-        Mode::Dark => ACCENT_MAX_L_DARK,
-        Mode::Light => ACCENT_MIN_L_LIGHT,
-    };
     for i in 1..6 {
         for _ in 0..200 {
             let lab = accents[i].to_rgb().to_lab();
@@ -114,12 +130,12 @@ fn separate(accents: &mut [Lch; 6], bg: Rgb, mode: Mode) {
                 break;
             }
             let a = &mut accents[i];
-            if (a.l - limit).abs() > f32::EPSILON {
-                let l = a.l + away(mode) * NUDGE_L;
-                a.l = match mode {
-                    Mode::Dark => l.min(limit),
-                    Mode::Light => l.max(limit),
-                };
+            let nudged = Lch {
+                l: (a.l + away(mode) * NUDGE_L).clamp(0.0, 1.0),
+                ..*a
+            };
+            if has_headroom(nudged.to_rgb(), mode) {
+                *a = nudged;
             } else {
                 a.h = (a.h + 10.0) % 360.0;
             }
@@ -154,6 +170,11 @@ fn bright(n: Lch, bg: Rgb, mode: Mode) -> Rgb {
         }
         b.l = (b.l + away(mode) * NUDGE_L).clamp(0.0, 1.0);
     }
+    debug_assert!(
+        beyond(b.to_rgb(), normal, mode),
+        "bright pair of {} is not beyond it",
+        normal.hex()
+    );
     b.to_rgb()
 }
 
