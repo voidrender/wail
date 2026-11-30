@@ -139,64 +139,80 @@ fn min_chroma_kept(mode: Mode) -> f32 {
     }
 }
 
+/// Returns one message per accent that breaks the fidelity bounds, and how
+/// many accents were checked.
+fn fidelity_failures(f: &str, img: &Image) -> (Vec<String>, usize) {
+    let mut failures = Vec::new();
+    let mut checked = 0;
+    for o in MODES.iter().filter(|o| o.order == SlotOrder::Wallpaper) {
+        let (p, sources) = generate_debug(img, o);
+        for (slot, src) in sources.iter().enumerate() {
+            let Some(src) = src else { continue };
+            if src.c < 0.04 {
+                continue;
+            }
+            checked += 1;
+            let fin = p.colors[slot + 1].to_lab().to_lch();
+            let dh = hue_diff(fin.h, src.h);
+            if dh > 10.0 || fin.c < min_chroma_kept(o.mode) * src.c {
+                failures.push(format!(
+                    "{f} {:?} color{}: src l={:.3} c={:.3} h={:.1}, final {} l={:.3} c={:.3} h={:.1}",
+                    o.mode,
+                    slot + 1,
+                    src.l,
+                    src.c,
+                    src.h,
+                    p.colors[slot + 1].hex(),
+                    fin.l,
+                    fin.c,
+                    fin.h
+                ));
+            }
+        }
+    }
+    (failures, checked)
+}
+
 #[test]
 fn fidelity_bounds() {
     let mut failures = Vec::new();
     let mut checked = 0;
     for f in FIXTURES {
-        let img = load(f);
-        for o in MODES.iter().filter(|o| o.order == SlotOrder::Wallpaper) {
-            let (p, sources) = generate_debug(&img, o);
-            for (slot, src) in sources.iter().enumerate() {
-                let Some(src) = src else { continue };
-                if src.c < 0.04 {
-                    continue;
-                }
-                checked += 1;
-                let fin = p.colors[slot + 1].to_lab().to_lch();
-                let dh = hue_diff(fin.h, src.h);
-                if dh > 10.0 || fin.c < min_chroma_kept(o.mode) * src.c {
-                    failures.push(format!(
-                        "{f} {:?} color{}: src l={:.3} c={:.3} h={:.1}, final {} l={:.3} c={:.3} h={:.1}",
-                        o.mode,
-                        slot + 1,
-                        src.l,
-                        src.c,
-                        src.h,
-                        p.colors[slot + 1].hex(),
-                        fin.l,
-                        fin.c,
-                        fin.h
-                    ));
-                }
-            }
-        }
+        let (fail, n) = fidelity_failures(f, &load(f));
+        failures.extend(fail);
+        checked += n;
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(checked > 0, "no accent had a source to check");
+}
+
+/// Returns how many ANSI accents had enough chroma to be checked.
+fn check_anchors(f: &str, img: &Image) -> usize {
+    let mut checked = 0;
+    for o in MODES.iter().filter(|o| o.order == SlotOrder::Ansi) {
+        let p = generate(img, o);
+        for (slot, anchor) in ANCHORS.iter().enumerate() {
+            let lch = p.colors[slot + 1].to_lab().to_lch();
+            if lch.c >= 0.02 {
+                checked += 1;
+                let d = hue_diff(lch.h, *anchor);
+                assert!(
+                    d <= 45.0,
+                    "{f} {o:?} color{} hue {} is {d} off",
+                    slot + 1,
+                    lch.h
+                );
+            }
+        }
+    }
+    checked
 }
 
 #[test]
 fn ansi_slots_near_anchors() {
     let mut checked = 0;
     for f in ["pal-plasma.png", "pal-twotone.png", "pal-bw.png"] {
-        let img = load(f);
-        for o in MODES.iter().filter(|o| o.order == SlotOrder::Ansi) {
-            let p = generate(&img, o);
-            for (slot, anchor) in ANCHORS.iter().enumerate() {
-                let lch = p.colors[slot + 1].to_lab().to_lch();
-                if lch.c >= 0.02 {
-                    checked += 1;
-                    let d = hue_diff(lch.h, *anchor);
-                    assert!(
-                        d <= 45.0,
-                        "{f} {o:?} color{} hue {} is {d} off",
-                        slot + 1,
-                        lch.h
-                    );
-                }
-            }
-        }
+        checked += check_anchors(f, &load(f));
     }
     assert!(checked > 0, "no ANSI accent had enough chroma to check");
 }
@@ -438,6 +454,121 @@ fn monochrome_grays_keep_their_spacing() {
             let p = generate(&img, &light);
             check_contrast(&p, true);
             assert_gray_spacing(&p, &format!("bg {}", bg.hex()));
+        }
+    }
+}
+
+/// Opt-in corpus: every `.png`, `.jpg` and `.jpeg` in the `WAIL_CORPUS`
+/// directory runs through the same property checks as the fixtures.
+fn corpus() -> Option<Vec<(String, Image)>> {
+    let Some(dir) = std::env::var_os("WAIL_CORPUS") else {
+        eprintln!("WAIL_CORPUS is unset, skipping corpus test");
+        return None;
+    };
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("WAIL_CORPUS {dir:?}: {e}"))
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg"))
+        })
+        .collect();
+    paths.sort();
+    if paths.is_empty() {
+        eprintln!("WAIL_CORPUS {dir:?} holds no images, skipping corpus test");
+        return None;
+    }
+    Some(
+        paths
+            .into_iter()
+            .map(|p| {
+                let img = decode_file(&p, 256).unwrap_or_else(|e| panic!("{}: {e:?}", p.display()));
+                (p.file_name().unwrap().to_string_lossy().into_owned(), img)
+            })
+            .collect(),
+    )
+}
+
+/// Mean OKLab chroma below 0.02, a little under the spec's 0.03 cutoff so
+/// borderline images are not mistaken for monochrome.
+fn is_monochrome(img: &Image) -> bool {
+    let total: f32 = img.pixels.iter().map(|p| p.to_lab().to_lch().c).sum();
+    total / (img.pixels.len().max(1) as f32) < 0.02
+}
+
+#[test]
+fn corpus_meets_contrast() {
+    let Some(images) = corpus() else { return };
+    for (f, img) in &images {
+        for o in MODES {
+            check_contrast(&generate(img, &o), o.mode == Mode::Light);
+        }
+        eprintln!("contrast ok: {f}");
+    }
+}
+
+#[test]
+fn corpus_is_deterministic_and_distinct() {
+    let Some(images) = corpus() else { return };
+    for (f, img) in &images {
+        assert_eq!(
+            generate(img, &Options::default()),
+            generate(img, &Options::default()),
+            "{f}"
+        );
+        for o in MODES {
+            assert_distinct(&generate(img, &o), &format!("{f} {o:?}"));
+        }
+    }
+}
+
+#[test]
+fn corpus_fidelity_bounds() {
+    let Some(images) = corpus() else { return };
+    let failures: Vec<String> = images
+        .iter()
+        .flat_map(|(f, img)| fidelity_failures(f, img).0)
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn corpus_ansi_slots_near_anchors() {
+    let Some(images) = corpus() else { return };
+    for (f, img) in &images {
+        check_anchors(f, img);
+    }
+}
+
+#[test]
+fn corpus_background_is_dark_and_muted() {
+    let Some(images) = corpus() else { return };
+    for (f, img) in &images {
+        for o in MODES {
+            let bg = generate(img, &o).background.to_lab().to_lch();
+            match o.mode {
+                Mode::Dark => assert!(bg.l <= 0.20 && bg.c <= 0.04, "{f} {o:?} {bg:?}"),
+                Mode::Light => assert!(bg.l >= 0.95 && bg.c <= 0.04, "{f} {o:?} {bg:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn corpus_monochrome_images_stay_gray_and_spaced() {
+    let Some(images) = corpus() else { return };
+    for (f, img) in images.iter().filter(|(_, img)| is_monochrome(img)) {
+        for mode in [Mode::Dark, Mode::Light] {
+            let o = Options {
+                mode,
+                order: SlotOrder::Wallpaper,
+            };
+            let p = generate(img, &o);
+            for c in &p.colors[1..7] {
+                assert!(c.to_lab().to_lch().c < 0.03, "{f} {}", c.hex());
+            }
+            assert_gray_spacing(&p, &format!("{f} {mode:?}"));
         }
     }
 }
