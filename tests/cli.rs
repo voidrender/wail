@@ -301,6 +301,24 @@ fn help_and_version() {
 }
 
 #[test]
+fn closed_stdout_does_not_panic() {
+    let env = Env::new("closed-stdout");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wail"))
+        .env("HOME", &env.root)
+        .env("XDG_CACHE_HOME", env.root.join("cache"))
+        .env("XDG_CONFIG_HOME", env.root.join("config"))
+        .args(["-i", &fixture("pal-plasma.png"), "--json", "-s"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let o = child.wait_with_output().unwrap();
+    assert_ne!(o.status.code(), Some(101), "{}", stderr(&o));
+    assert!(!stderr(&o).contains("panicked"), "{}", stderr(&o));
+}
+
+#[test]
 fn template_write_failure_still_finishes_other_work() {
     let env = Env::new("tmpl-write-fail");
     let t = env.templates();

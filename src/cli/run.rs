@@ -27,7 +27,7 @@ pub fn run(a: &Args) -> Result<(), String> {
     let palette = generate(&image, &options);
 
     if a.json {
-        println!("{}", palette.to_json(&wallpaper));
+        write_stdout(&format!("{}\n", palette.to_json(&wallpaper)));
         return Ok(());
     }
     if a.print {
@@ -172,6 +172,11 @@ fn write_terminals(pts_dir: &Path, uid: u32, data: &[u8]) {
     }
 }
 
+/// Writes to stdout, ignoring errors such as a closed pipe.
+pub fn write_stdout(text: &str) {
+    let _ = std::io::stdout().lock().write_all(text.as_bytes());
+}
+
 fn print_swatches(p: &Palette) {
     let color = std::io::stdout().is_terminal();
     let mut out = String::new();
@@ -200,7 +205,7 @@ fn print_swatches(p: &Palette) {
         block(&mut out, c);
         out.push_str(&format!("{label} {}\n", c.hex()));
     }
-    let _ = std::io::stdout().write_all(out.as_bytes());
+    write_stdout(&out);
 }
 
 #[cfg(test)]

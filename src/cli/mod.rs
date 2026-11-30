@@ -31,11 +31,11 @@ Options:
 pub fn main(argv: impl Iterator<Item = OsString>) -> i32 {
     match args::parse(argv) {
         Ok(Action::Help) => {
-            print!("{HELP}");
+            run::write_stdout(HELP);
             0
         }
         Ok(Action::Version) => {
-            println!("wail {}", env!("CARGO_PKG_VERSION"));
+            run::write_stdout(&format!("wail {}\n", env!("CARGO_PKG_VERSION")));
             0
         }
         Ok(Action::Run(a)) => match run::run(&a) {
