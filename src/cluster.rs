@@ -1,7 +1,6 @@
 use crate::{Image, Lab};
 
 #[derive(Clone, Copy, Debug)]
-#[allow(dead_code)]
 pub(crate) struct Cluster {
     pub centroid: Lab,
     pub share: f32,
@@ -11,7 +10,6 @@ pub(crate) struct Cluster {
 /// `(r >> 3, g >> 3, b >> 3)`. Each entry is the count-weighted mean OKLab of
 /// the pixels in its bin, with the pixel count as weight. At most 32768
 /// entries, however large the image.
-#[allow(dead_code)]
 pub(crate) fn histogram(image: &Image) -> Vec<(Lab, u32)> {
     const BINS: usize = 1 << 15;
     let mut counts = vec![0u32; BINS];
@@ -72,7 +70,6 @@ fn dist2(a: Lab, b: Lab) -> f32 {
 
 /// Weighted k-means with farthest-point seeding. Returns at most `k`
 /// clusters, largest share first (ties by lower `l`).
-#[allow(dead_code)]
 pub(crate) fn kmeans(samples: &[(Lab, u32)], k: usize) -> Vec<Cluster> {
     let k = k.min(samples.len());
     if k == 0 {

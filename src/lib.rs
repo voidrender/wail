@@ -2,10 +2,12 @@ mod cluster;
 mod color;
 mod decode;
 mod image;
+mod palette;
 
 pub use color::{Lab, Lch, Rgb, contrast, hue_diff};
 pub use decode::{decode_bytes, decode_file};
 pub use image::Image;
+pub use palette::{Mode, Options, Palette, SlotOrder, generate, generate_debug};
 
 #[doc(hidden)]
 pub mod __internal {

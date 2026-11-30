@@ -1,0 +1,215 @@
+//! Contrast fitting and slot filling. Every ratio is measured on the final,
+//! gamut-mapped 8-bit color, since that is what users see.
+
+use super::select::{Accent, rotate_toward};
+use super::{
+    ACCENT_CONTRAST, ACCENT_MAX_L_DARK, ACCENT_MIN_FINAL_DIST, ACCENT_MIN_L_LIGHT, ANSI_ANCHORS,
+    ANSI_MAX_DRIFT, BRIGHT_C_SCALE, BRIGHT_CONTRAST, BRIGHT_L_STEP, C15_L_STEP, DIM_CONTRAST_MAX,
+    DIM_CONTRAST_MIN, FG_L_DARK, FG_L_LIGHT, FG_MAX_C, Mode, Options, SlotOrder, TEXT_CONTRAST,
+};
+use crate::{Lch, Rgb, contrast, hue_diff};
+
+/// Binary search steps over a lightness range of at most 1.
+const SEARCH_STEPS: usize = 24;
+/// Lightness nudge used when separating colors or ordering bright pairs.
+const NUDGE_L: f32 = 0.01;
+/// `--ansi` accents below this chroma have no meaningful hue to check.
+const ANSI_MIN_C: f32 = 0.02;
+
+fn away(mode: Mode) -> f32 {
+    match mode {
+        Mode::Dark => 1.0,
+        Mode::Light => -1.0,
+    }
+}
+
+/// Moves `c.l` away from the background (up in dark mode, down in light
+/// mode) by binary search until the contrast reaches `min`. A color above
+/// `max` moves toward the background instead. A color already in range is
+/// returned unchanged. A moved color comes back gamut-mapped.
+pub(crate) fn fit_contrast(c: Lch, bg: Rgb, min: f32, max: f32, mode: Mode) -> Lch {
+    let ratio = |l: f32| contrast(Lch { l, ..c }.to_rgb(), bg);
+    let r = ratio(c.l);
+    if r >= min && r <= max {
+        return c;
+    }
+    let bg_l = bg.to_lab().l;
+    let (mut fail, mut pass) = if r < min {
+        let extreme = match mode {
+            Mode::Dark => 1.0,
+            Mode::Light => 0.0,
+        };
+        if ratio(extreme) < min {
+            return Lch { l: extreme, ..c }.gamut_map();
+        }
+        let start = match mode {
+            Mode::Dark => c.l.max(bg_l),
+            Mode::Light => c.l.min(bg_l),
+        };
+        (start, extreme)
+    } else {
+        if ratio(bg_l) > max {
+            return Lch { l: bg_l, ..c }.gamut_map();
+        }
+        (c.l, bg_l)
+    };
+    // `pass` always satisfies the side being fixed, so the result is verified.
+    let raising = r < min;
+    let ok = |l: f32| {
+        if raising {
+            ratio(l) >= min
+        } else {
+            ratio(l) <= max
+        }
+    };
+    for _ in 0..SEARCH_STEPS {
+        let mid = 0.5 * (fail + pass);
+        if ok(mid) {
+            pass = mid;
+        } else {
+            fail = mid;
+        }
+    }
+    Lch { l: pass, ..c }.gamut_map()
+}
+
+/// Fits an accent to the accent contrast. In `--ansi` order it also keeps
+/// the final hue within [`ANSI_MAX_DRIFT`] of `anchor`.
+fn fit_accent(mut lch: Lch, bg: Rgb, mode: Mode, anchor: Option<f32>) -> Lch {
+    lch.l = match mode {
+        Mode::Dark => lch.l.min(ACCENT_MAX_L_DARK),
+        Mode::Light => lch.l.max(ACCENT_MIN_L_LIGHT),
+    };
+    let mut fitted = fit_contrast(lch, bg, ACCENT_CONTRAST, f32::INFINITY, mode);
+    if let Some(anchor) = anchor {
+        for _ in 0..36 {
+            let got = fitted.to_rgb().to_lab().to_lch();
+            if got.c < ANSI_MIN_C || hue_diff(got.h, anchor) <= ANSI_MAX_DRIFT {
+                break;
+            }
+            let d = hue_diff(lch.h, anchor);
+            lch.h = rotate_toward(lch.h, anchor, (d - 5.0).max(0.0));
+            fitted = fit_contrast(lch, bg, ACCENT_CONTRAST, f32::INFINITY, mode);
+        }
+    }
+    fitted
+}
+
+/// Nudges accents away from the background (then around the hue wheel, as a
+/// last resort) until no two final colors are closer than
+/// [`ACCENT_MIN_FINAL_DIST`]. Moving away from the background only raises
+/// contrast.
+fn separate(accents: &mut [Lch; 6], bg: Rgb, mode: Mode) {
+    let limit = match mode {
+        Mode::Dark => ACCENT_MAX_L_DARK,
+        Mode::Light => ACCENT_MIN_L_LIGHT,
+    };
+    for i in 1..6 {
+        for _ in 0..200 {
+            let lab = accents[i].to_rgb().to_lab();
+            let clash = accents[..i]
+                .iter()
+                .any(|o| o.to_rgb().to_lab().distance(lab) < ACCENT_MIN_FINAL_DIST);
+            if !clash {
+                break;
+            }
+            let a = &mut accents[i];
+            if (a.l - limit).abs() > f32::EPSILON {
+                let l = a.l + away(mode) * NUDGE_L;
+                a.l = match mode {
+                    Mode::Dark => l.min(limit),
+                    Mode::Light => l.max(limit),
+                };
+            } else {
+                a.h = (a.h + 10.0) % 360.0;
+            }
+            *a = fit_contrast(*a, bg, ACCENT_CONTRAST, f32::INFINITY, mode);
+        }
+    }
+}
+
+/// Is `a` further from the background than `b` (lighter in dark mode,
+/// darker in light mode)?
+fn beyond(a: Rgb, b: Rgb, mode: Mode) -> bool {
+    match mode {
+        Mode::Dark => a.luminance() > b.luminance(),
+        Mode::Light => a.luminance() < b.luminance(),
+    }
+}
+
+/// The bright pair of a fitted accent: further from the background, a bit
+/// more chroma, and at least [`BRIGHT_CONTRAST`].
+fn bright(n: Lch, bg: Rgb, mode: Mode) -> Rgb {
+    let n = n.gamut_map();
+    let normal = n.to_rgb();
+    let mut b = Lch {
+        l: (n.l + away(mode) * BRIGHT_L_STEP).clamp(0.0, 1.0),
+        c: n.c * BRIGHT_C_SCALE,
+        h: n.h,
+    };
+    b = fit_contrast(b, bg, BRIGHT_CONTRAST, f32::INFINITY, mode);
+    for _ in 0..100 {
+        if beyond(b.to_rgb(), normal, mode) {
+            break;
+        }
+        b.l = (b.l + away(mode) * NUDGE_L).clamp(0.0, 1.0);
+    }
+    b.to_rgb()
+}
+
+/// Fills all 16 slots from the background and six accents in slot order.
+/// `tint` is the strongest accent, whose hue tints the text colors.
+pub(super) fn fill(bg: Rgb, accents: &[Accent; 6], tint: Lch, options: &Options) -> [Rgb; 16] {
+    let mode = options.mode;
+    let mut normals = [Lch {
+        l: 0.0,
+        c: 0.0,
+        h: 0.0,
+    }; 6];
+    for (i, n) in normals.iter_mut().enumerate() {
+        let anchor = match options.order {
+            SlotOrder::Ansi => Some(ANSI_ANCHORS[i]),
+            SlotOrder::Wallpaper => None,
+        };
+        *n = fit_accent(accents[i].lch, bg, mode, anchor);
+    }
+    separate(&mut normals, bg, mode);
+
+    let mut colors = [bg; 16];
+    for (i, n) in normals.iter().enumerate() {
+        colors[i + 1] = n.to_rgb();
+        colors[i + 9] = bright(*n, bg, mode);
+    }
+
+    let fg_l = match mode {
+        Mode::Dark => FG_L_DARK,
+        Mode::Light => FG_L_LIGHT,
+    };
+    let fg = fit_contrast(
+        Lch {
+            l: fg_l,
+            c: tint.c.min(FG_MAX_C),
+            h: tint.h,
+        },
+        bg,
+        TEXT_CONTRAST,
+        f32::INFINITY,
+        mode,
+    );
+    colors[7] = fg.to_rgb();
+    let c15 = Lch {
+        l: (fg.l + away(mode) * C15_L_STEP).clamp(0.0, 1.0),
+        ..fg
+    };
+    colors[15] = fit_contrast(c15, bg, contrast(colors[7], bg), f32::INFINITY, mode).to_rgb();
+
+    let dim = fit_contrast(
+        bg.to_lab().to_lch(),
+        bg,
+        DIM_CONTRAST_MIN,
+        DIM_CONTRAST_MAX,
+        mode,
+    );
+    colors[8] = dim.to_rgb();
+    colors
+}

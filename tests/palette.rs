@@ -1,0 +1,274 @@
+use std::path::PathBuf;
+use wail::{
+    Image, Mode, Options, Palette, Rgb, SlotOrder, contrast, decode_file, generate, generate_debug,
+    hue_diff,
+};
+
+const FIXTURES: [&str; 7] = [
+    "pal-plasma.png",
+    "pal-plasma-dark.png",
+    "pal-flat.png",
+    "pal-gray.png",
+    "pal-bw.png",
+    "pal-twotone.png",
+    "pal-plasma.jpg",
+];
+
+const MODES: [Options; 4] = [
+    Options {
+        mode: Mode::Dark,
+        order: SlotOrder::Wallpaper,
+    },
+    Options {
+        mode: Mode::Light,
+        order: SlotOrder::Wallpaper,
+    },
+    Options {
+        mode: Mode::Dark,
+        order: SlotOrder::Ansi,
+    },
+    Options {
+        mode: Mode::Light,
+        order: SlotOrder::Ansi,
+    },
+];
+
+/// ANSI anchor hues for `color1` through `color6`.
+const ANCHORS: [f32; 6] = [29.0, 142.0, 110.0, 264.0, 328.0, 195.0];
+
+fn load(name: &str) -> Image {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    decode_file(&path, 256).unwrap()
+}
+
+fn solid(rgb: Rgb) -> Image {
+    Image {
+        width: 4,
+        height: 4,
+        pixels: vec![rgb; 16],
+    }
+}
+
+fn check_contrast(p: &Palette, light: bool) {
+    let bg = p.background;
+    let ratio = |c: Rgb| contrast(c, bg);
+    assert_eq!(p.colors[0], bg, "color0 is the background");
+    for i in 1..7 {
+        let c = p.colors[i];
+        assert!(ratio(c) >= 4.5, "color{i} {} at {}", c.hex(), ratio(c));
+    }
+    for i in 9..15 {
+        let (c, pair) = (p.colors[i], p.colors[i - 8]);
+        assert!(ratio(c) >= 6.0, "color{i} {} at {}", c.hex(), ratio(c));
+        if light {
+            assert!(
+                c.luminance() < pair.luminance(),
+                "color{i} darker than pair"
+            );
+        } else {
+            assert!(
+                c.luminance() > pair.luminance(),
+                "color{i} lighter than pair"
+            );
+        }
+    }
+    for (name, c) in [
+        ("color7", p.colors[7]),
+        ("foreground", p.foreground),
+        ("cursor", p.cursor),
+    ] {
+        assert!(ratio(c) >= 10.0, "{name} {} at {}", c.hex(), ratio(c));
+    }
+    let c8 = ratio(p.colors[8]);
+    assert!((3.0..=4.5).contains(&c8), "color8 at {c8}");
+    assert!(
+        ratio(p.colors[15]) >= ratio(p.colors[7]),
+        "color15 below color7"
+    );
+}
+
+fn assert_distinct(p: &Palette, what: &str) {
+    let a = &p.colors[1..7];
+    for i in 0..6 {
+        for j in i + 1..6 {
+            assert_ne!(a[i], a[j], "{what}: color{} == color{}", i + 1, j + 1);
+        }
+    }
+}
+
+#[test]
+fn every_fixture_meets_contrast() {
+    for f in FIXTURES {
+        let img = load(f);
+        for o in MODES {
+            check_contrast(&generate(&img, &o), o.mode == Mode::Light);
+        }
+    }
+}
+
+#[test]
+fn deterministic() {
+    for f in FIXTURES {
+        let i = load(f);
+        assert_eq!(
+            generate(&i, &Options::default()),
+            generate(&i, &Options::default())
+        );
+    }
+}
+
+#[test]
+fn accents_are_distinct() {
+    for f in FIXTURES {
+        let img = load(f);
+        for o in MODES {
+            assert_distinct(&generate(&img, &o), &format!("{f} {o:?}"));
+        }
+    }
+}
+
+#[test]
+fn fidelity_bounds() {
+    let mut failures = Vec::new();
+    for f in FIXTURES {
+        let img = load(f);
+        for o in MODES.iter().filter(|o| o.order == SlotOrder::Wallpaper) {
+            let (p, sources) = generate_debug(&img, o);
+            for (slot, src) in sources.iter().enumerate() {
+                let Some(src) = src else { continue };
+                if src.c < 0.04 {
+                    continue;
+                }
+                let fin = p.colors[slot + 1].to_lab().to_lch();
+                let dh = hue_diff(fin.h, src.h);
+                if dh > 10.0 || fin.c < 0.7 * src.c {
+                    failures.push(format!(
+                        "{f} {:?} color{}: src l={:.3} c={:.3} h={:.1}, final {} l={:.3} c={:.3} h={:.1}",
+                        o.mode,
+                        slot + 1,
+                        src.l,
+                        src.c,
+                        src.h,
+                        p.colors[slot + 1].hex(),
+                        fin.l,
+                        fin.c,
+                        fin.h
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn ansi_slots_near_anchors() {
+    for f in ["pal-plasma.png", "pal-twotone.png", "pal-bw.png"] {
+        let img = load(f);
+        for o in MODES.iter().filter(|o| o.order == SlotOrder::Ansi) {
+            let p = generate(&img, o);
+            for (slot, anchor) in ANCHORS.iter().enumerate() {
+                let lch = p.colors[slot + 1].to_lab().to_lch();
+                if lch.c >= 0.02 {
+                    let d = hue_diff(lch.h, *anchor);
+                    assert!(
+                        d <= 45.0,
+                        "{f} {o:?} color{} hue {} is {d} off",
+                        slot + 1,
+                        lch.h
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn monochrome_stays_gray_in_default_mode() {
+    for f in ["pal-gray.png", "pal-bw.png"] {
+        let p = generate(&load(f), &Options::default());
+        for c in &p.colors[1..7] {
+            assert!(c.to_lab().to_lch().c < 0.03, "{f} {}", c.hex());
+        }
+    }
+}
+
+#[test]
+fn monochrome_gets_muted_color_in_ansi_mode() {
+    let p = generate(
+        &load("pal-bw.png"),
+        &Options {
+            mode: Mode::Dark,
+            order: SlotOrder::Ansi,
+        },
+    );
+    for c in &p.colors[1..7] {
+        assert!(c.to_lab().to_lch().c > 0.04, "{}", c.hex());
+    }
+}
+
+#[test]
+fn background_is_dark_and_muted() {
+    for f in FIXTURES {
+        let img = load(f);
+        for o in MODES {
+            let bg = generate(&img, &o).background.to_lab().to_lch();
+            match o.mode {
+                Mode::Dark => assert!(bg.l <= 0.20 && bg.c <= 0.04, "{f} {o:?} {bg:?}"),
+                Mode::Light => assert!(bg.l >= 0.95 && bg.c <= 0.04, "{f} {o:?} {bg:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn tiny_image_full_palette() {
+    let p = generate(
+        &Image {
+            width: 1,
+            height: 1,
+            pixels: vec![Rgb {
+                r: 200,
+                g: 50,
+                b: 50,
+            }],
+        },
+        &Options::default(),
+    );
+    check_contrast(&p, false);
+}
+
+#[test]
+fn all_black_and_all_white_images() {
+    for v in [0u8, 255] {
+        let img = solid(Rgb { r: v, g: v, b: v });
+        for o in MODES {
+            let p = generate(&img, &o);
+            check_contrast(&p, o.mode == Mode::Light);
+            assert_distinct(&p, &format!("{v} {o:?}"));
+        }
+    }
+}
+
+#[test]
+fn empty_image_full_palette() {
+    let img = Image {
+        width: 0,
+        height: 0,
+        pixels: Vec::new(),
+    };
+    for o in MODES {
+        check_contrast(&generate(&img, &o), o.mode == Mode::Light);
+    }
+}
+
+#[test]
+fn cursor_equals_foreground_equals_color7() {
+    for o in MODES {
+        let p = generate(&load("pal-plasma.png"), &o);
+        assert_eq!(p.cursor, p.foreground);
+        assert_eq!(p.colors[7], p.foreground);
+    }
+}
