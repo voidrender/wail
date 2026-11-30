@@ -4,61 +4,93 @@ mod select;
 use crate::cluster::{Cluster, histogram, kmeans};
 use crate::{Image, Lab, Lch, Rgb};
 
-/// Number of k-means clusters.
+// Tuning constants. The spec allows tuning these as long as the contrast
+// minimums never drop below the table values.
+
+/// Number of k-means clusters: enough to find six distinct accents plus a
+/// background in a busy wallpaper.
 pub(crate) const K: usize = 16;
-/// Smallest population share a cluster needs to become the background.
+/// Smallest population share for a background candidate, so a speck of
+/// black doesn't become the background of a bright image.
 pub(crate) const BG_MIN_SHARE: f32 = 0.05;
-/// Dark-mode background lightness ceiling.
+/// Dark-mode background lightness ceiling, low enough for text contrast.
 pub(crate) const BG_MAX_L_DARK: f32 = 0.20;
-/// Light-mode background lightness floor.
+/// Light-mode background lightness floor, high enough for text contrast.
 pub(crate) const BG_MIN_L_LIGHT: f32 = 0.95;
 /// Background chroma ceiling, so it keeps a tint without being colorful.
 pub(crate) const BG_MAX_C: f32 = 0.04;
-/// Minimum OKLab distance between two accents picked from clusters.
+/// Minimum OKLab distance between accents picked from clusters, so two
+/// slots don't spend themselves on near-identical colors.
 pub(crate) const ACCENT_MIN_DIST: f32 = 0.08;
-/// Population-weighted mean chroma below which an image is monochrome.
+/// Mean chroma below which an image is monochrome and keeps gray accents
+/// instead of inventing colors.
 pub(crate) const MONO_CHROMA: f32 = 0.03;
-/// Lightness step between gray accents of a monochrome image.
+/// Lightness step between gray accents of a monochrome image, so the six
+/// grays stay distinguishable.
 pub(crate) const MONO_L_STEP: f32 = 0.06;
-/// Chroma of the generated `--ansi` accents of a monochrome image.
+/// Chroma of `--ansi` accents for a monochrome image: enough to read as the
+/// ANSI color, muted enough to suit a gray wallpaper.
 pub(crate) const ANSI_MONO_C: f32 = 0.06;
-/// Furthest an `--ansi` accent may sit from its anchor hue, in degrees.
+/// Furthest an `--ansi` accent may sit from its anchor hue, so "red" still
+/// reads as red.
 pub(crate) const ANSI_MAX_DRIFT: f32 = 45.0;
-/// Chroma ceiling of the foreground tint.
+/// `--ansi` rotation target, 10° inside [`ANSI_MAX_DRIFT`] to absorb 8-bit
+/// rounding of low-chroma hues.
+pub(crate) const ANSI_ROTATE_TO: f32 = ANSI_MAX_DRIFT - 10.0;
+/// Skips the `--ansi` hue check below this chroma, where hue is rounding noise.
+pub(crate) const ANSI_MIN_C: f32 = 0.02;
+/// Chroma ceiling of the foreground tint, so text reads as near-white (or
+/// near-black) rather than colored.
 pub(crate) const FG_MAX_C: f32 = 0.02;
 
-/// Starting foreground lightness in dark and light mode.
+/// Starting foreground lightness in dark mode: near-white without glare.
 pub(crate) const FG_L_DARK: f32 = 0.93;
+/// Starting foreground lightness in light mode: near-black without full black.
 pub(crate) const FG_L_LIGHT: f32 = 0.20;
-/// How much further from the background `color15` starts than `color7`.
+/// How much further from the background `color15` starts than `color7`, so
+/// the brightest text slot is visibly brighter.
 pub(crate) const C15_L_STEP: f32 = 0.04;
-/// Lightness offset and chroma scale of a bright accent over its pair.
+/// Lightness offset of a bright accent over its pair, so the pair is
+/// visibly brighter. Also the headroom a normal accent must leave.
 pub(crate) const BRIGHT_L_STEP: f32 = 0.08;
+/// Chroma scale of a bright accent, so it reads as more vivid, not only
+/// lighter.
 pub(crate) const BRIGHT_C_SCALE: f32 = 1.1;
-/// Minimum OKLab distance between final accents, since fitting can merge them.
+/// Minimum OKLab distance between final accents, since contrast fitting can
+/// pull two accents onto the same color.
 pub(crate) const ACCENT_MIN_FINAL_DIST: f32 = 0.02;
 
+/// Binary search steps, enough to resolve lightness well below one 8-bit step.
+pub(crate) const SEARCH_STEPS: usize = 24;
+/// Small lightness step for fixes the binary search can't express, such as
+/// headroom and bright-pair ordering.
+pub(crate) const NUDGE_L: f32 = 0.01;
 /// Largest hue shift used to separate two accents. Half the 10° fidelity
 /// bound, leaving room for 8-bit rounding.
 pub(crate) const SEPARATE_MAX_HUE_SHIFT: f32 = 5.0;
 /// Hue step of the separation search, fine enough to find a gap.
 pub(crate) const SEPARATE_HUE_STEP: f32 = 2.5;
-/// Lightness steps (of `NUDGE_L`) tried each way when separating accents,
+/// Lightness steps (of [`NUDGE_L`]) tried each way when separating accents,
 /// enough to cross the accent contrast window.
 pub(crate) const SEPARATE_MAX_L_STEPS: i32 = 30;
 /// Share of chroma a separated accent must keep, so a lightness move that
 /// leaves the gamut doesn't wash it out.
 pub(crate) const SEPARATE_MIN_CHROMA_KEEP: f32 = 0.9;
 
-/// Contrast minimums against the background.
+/// WCAG minimum for `color1`-`color6`: the AA level for normal text.
 pub(crate) const ACCENT_CONTRAST: f32 = 4.5;
+/// Minimum for `color9`-`color14`, above the accents so bright reads as
+/// brighter.
 pub(crate) const BRIGHT_CONTRAST: f32 = 6.0;
+/// Minimum for `color7`, foreground and cursor, which carry most text.
 pub(crate) const TEXT_CONTRAST: f32 = 10.0;
+/// Floor for `color8`, so comments stay legible.
 pub(crate) const DIM_CONTRAST_MIN: f32 = 3.0;
+/// Ceiling for `color8`, so comments stay visibly dimmer than accents.
 pub(crate) const DIM_CONTRAST_MAX: f32 = 4.5;
 
-/// ANSI anchor hues for `color1` through `color6`: red, green, yellow, blue,
-/// magenta, cyan.
+/// ANSI anchor hues for `color1` through `color6` (red, green, yellow, blue,
+/// magenta, cyan), so `--ansi` slots match what terminal programs expect.
 pub(crate) const ANSI_ANCHORS: [f32; 6] = [29.0, 142.0, 110.0, 264.0, 328.0, 195.0];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

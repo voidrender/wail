@@ -2,7 +2,7 @@
 
 use super::contrast::fit_contrast;
 use super::{
-    ACCENT_CONTRAST, ACCENT_MIN_DIST, ANSI_ANCHORS, ANSI_MAX_DRIFT, ANSI_MONO_C, BG_MAX_C,
+    ACCENT_CONTRAST, ACCENT_MIN_DIST, ANSI_ANCHORS, ANSI_MONO_C, ANSI_ROTATE_TO, BG_MAX_C,
     BG_MAX_L_DARK, BG_MIN_L_LIGHT, BG_MIN_SHARE, FG_MAX_C, MONO_CHROMA, MONO_L_STEP, Mode, Options,
     SlotOrder,
 };
@@ -16,9 +16,6 @@ pub(super) struct Accent {
     pub lch: Lch,
     pub source: Option<Lch>,
 }
-
-/// `--ansi` rotation target, 10° inside the limit to absorb 8-bit rounding.
-const ANSI_ROTATE_TO: f32 = ANSI_MAX_DRIFT - 10.0;
 
 pub(super) fn is_monochrome(clusters: &[Cluster]) -> bool {
     let total: f32 = clusters.iter().map(|c| c.share).sum();

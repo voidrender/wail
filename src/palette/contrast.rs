@@ -3,19 +3,13 @@
 
 use super::select::{Accent, rotate_toward};
 use super::{
-    ACCENT_CONTRAST, ACCENT_MIN_FINAL_DIST, ANSI_ANCHORS, ANSI_MAX_DRIFT, BRIGHT_C_SCALE,
-    BRIGHT_CONTRAST, BRIGHT_L_STEP, C15_L_STEP, DIM_CONTRAST_MAX, DIM_CONTRAST_MIN, FG_L_DARK,
-    FG_L_LIGHT, FG_MAX_C, Mode, Options, SEPARATE_HUE_STEP, SEPARATE_MAX_HUE_SHIFT,
-    SEPARATE_MAX_L_STEPS, SEPARATE_MIN_CHROMA_KEEP, SlotOrder, TEXT_CONTRAST,
+    ACCENT_CONTRAST, ACCENT_MIN_FINAL_DIST, ANSI_ANCHORS, ANSI_MAX_DRIFT, ANSI_MIN_C,
+    BRIGHT_C_SCALE, BRIGHT_CONTRAST, BRIGHT_L_STEP, C15_L_STEP, DIM_CONTRAST_MAX, DIM_CONTRAST_MIN,
+    FG_L_DARK, FG_L_LIGHT, FG_MAX_C, Mode, NUDGE_L, Options, SEARCH_STEPS, SEPARATE_HUE_STEP,
+    SEPARATE_MAX_HUE_SHIFT, SEPARATE_MAX_L_STEPS, SEPARATE_MIN_CHROMA_KEEP, SlotOrder,
+    TEXT_CONTRAST,
 };
 use crate::{Lch, Rgb, contrast, hue_diff};
-
-/// Binary search steps, enough to resolve lightness well below one 8-bit step.
-const SEARCH_STEPS: usize = 24;
-/// Small lightness step for fixes the binary search can't express.
-const NUDGE_L: f32 = 0.01;
-/// Skips the `--ansi` hue check below this chroma, where hue is rounding noise.
-const ANSI_MIN_C: f32 = 0.02;
 
 fn away(mode: Mode) -> f32 {
     match mode {
