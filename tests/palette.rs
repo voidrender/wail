@@ -328,16 +328,16 @@ fn mix(parts: &[(Rgb, usize)]) -> Image {
     }
 }
 
-/// Rulings R15 and R15a: each bright pair differs from its normal by at
+/// Rulings R15, R15a and R15b: each bright pair differs from its normal by at
 /// least 0.06 in OKLab lightness on the rounded colors, and brights stay out
-/// of the near-black (light mode, L >= 0.15) and near-white (dark mode,
+/// of the near-black (light mode, L >= 0.14) and near-white (dark mode,
 /// L <= 0.99) ends, where lightness steps stop being visible. 0.005 allows
 /// for rounding.
 fn assert_pairs_apart(p: &Palette, light: bool, what: &str) {
     for i in 1..7 {
         let (n, b) = (p.colors[i].to_lab().l, p.colors[i + 8].to_lab().l);
         let bound_ok = if light {
-            b >= 0.15 - 0.005
+            b >= 0.14 - 0.005
         } else {
             b <= 0.99 + 0.005
         };
@@ -391,27 +391,53 @@ fn bright_pairs_stay_distinct_near_black_and_white() {
     }
 }
 
+fn assert_gray_spacing(p: &Palette, what: &str) {
+    let ls: Vec<f32> = p.colors[1..7].iter().map(|c| c.to_lab().l).collect();
+    for w in ls.windows(2) {
+        // The spec spaces monochrome grays 0.06 apart (rulings R15a, R15b).
+        // 0.059 allows for rounding to 8 bits.
+        assert!((w[1] - w[0]).abs() >= 0.059, "{what}: grays at L {ls:?}");
+    }
+}
+
 #[test]
 fn monochrome_grays_keep_their_spacing() {
     for f in ["pal-gray.png", "pal-bw.png"] {
         let img = load(f);
         for mode in [Mode::Dark, Mode::Light] {
-            let p = generate(
-                &img,
-                &Options {
-                    mode,
-                    order: SlotOrder::Wallpaper,
-                },
-            );
-            let ls: Vec<f32> = p.colors[1..7].iter().map(|c| c.to_lab().l).collect();
-            for w in ls.windows(2) {
-                // The spec spaces monochrome grays 0.06 apart (ruling R15a).
-                // 0.059 allows for rounding to 8 bits.
-                assert!(
-                    (w[1] - w[0]).abs() >= 0.059,
-                    "{f} {mode:?}: grays at L {ls:?}"
-                );
-            }
+            let o = Options {
+                mode,
+                order: SlotOrder::Wallpaper,
+            };
+            assert_gray_spacing(&generate(&img, &o), &format!("{f} {mode:?}"));
+        }
+    }
+
+    // Light gray wallpapers from #ececec to #f0f0ea, plain and with a warm
+    // tint, plus mid gray and black. They all clamp to light backgrounds
+    // near L 0.95, where the gray window is tightest. #efefef is the
+    // reviewer's reproduction.
+    let light = Options {
+        mode: Mode::Light,
+        order: SlotOrder::Wallpaper,
+    };
+    let gray = Rgb {
+        r: 128,
+        g: 128,
+        b: 128,
+    };
+    let black = Rgb { r: 0, g: 0, b: 0 };
+    for v in 0xecu8..=0xf0 {
+        for tint in [0u8, 3, 6] {
+            let bg = Rgb {
+                r: v,
+                g: v,
+                b: v - tint,
+            };
+            let img = mix(&[(bg, 60), (gray, 20), (black, 20)]);
+            let p = generate(&img, &light);
+            check_contrast(&p, true);
+            assert_gray_spacing(&p, &format!("bg {}", bg.hex()));
         }
     }
 }

@@ -60,9 +60,10 @@ pub(crate) const C15_L_STEP: f32 = 0.04;
 /// visibly brighter.
 pub(crate) const BRIGHT_L_STEP: f32 = 0.08;
 /// Darkest a light-mode bright accent may be, so it stays visibly apart
-/// from black. Ruling R15a lowered it from 0.25 so six monochrome grays fit
-/// at the spec's 0.06 spacing.
-pub(crate) const BRIGHT_MIN_L_LIGHT: f32 = 0.15;
+/// from black. Ruling R15a lowered it from 0.25, and R15b to 0.14, so six
+/// monochrome 8-bit grays fit at the spec's 0.06 spacing on the darkest
+/// light background allowed.
+pub(crate) const BRIGHT_MIN_L_LIGHT: f32 = 0.14;
 /// Lightest a dark-mode bright accent may be, so it stays visibly apart
 /// from white. Ruling R15a raised it from 0.96 for the same reason.
 pub(crate) const BRIGHT_MAX_L_DARK: f32 = 0.99;

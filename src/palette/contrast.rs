@@ -105,21 +105,30 @@ fn has_headroom(rgb: Rgb, mode: Mode) -> bool {
     }
 }
 
-/// Moves an accent toward the background until its rounded color has
-/// headroom for its bright pair. The limits sit far past the accent minimum
-/// on any allowed background, so contrast holds.
-fn keep_headroom(mut c: Lch, bg: Rgb, mode: Mode) -> Lch {
-    for _ in 0..100 {
-        if has_headroom(c.to_rgb(), mode) {
-            break;
-        }
-        c.l = (c.l - away(mode) * NUDGE_L).clamp(0.0, 1.0);
+/// Moves an accent toward the background, by binary search, just far enough
+/// that its rounded color has headroom for its bright pair. The limits sit
+/// far past the accent minimum on any allowed background, so contrast holds.
+fn keep_headroom(c: Lch, bg: Rgb, mode: Mode) -> Lch {
+    let ok = |l: f32| has_headroom(Lch { l, ..c }.to_rgb(), mode);
+    if ok(c.l) {
+        return c;
     }
+    // The background itself is always inside the limits.
+    let (mut fail, mut pass) = (c.l, bg.to_lab().l);
+    for _ in 0..SEARCH_STEPS {
+        let mid = 0.5 * (fail + pass);
+        if ok(mid) {
+            pass = mid;
+        } else {
+            fail = mid;
+        }
+    }
+    let out = Lch { l: pass, ..c };
     debug_assert!(
-        contrast(c.to_rgb(), bg) >= ACCENT_CONTRAST,
+        contrast(out.to_rgb(), bg) >= ACCENT_CONTRAST,
         "headroom broke contrast for {c:?}"
     );
-    c
+    out
 }
 
 /// Moves accents that land within [`ACCENT_MIN_FINAL_DIST`] of an earlier
