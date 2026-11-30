@@ -129,9 +129,20 @@ fn accents_are_distinct() {
     }
 }
 
+/// Ruling R14: contrast minimums are hard, so fidelity allows more chroma
+/// loss in light mode, where light saturated hues must darken to reach 4.5:1
+/// on a near-white background. The hue bound is the same in both modes.
+fn min_chroma_kept(mode: Mode) -> f32 {
+    match mode {
+        Mode::Dark => 0.7,
+        Mode::Light => 0.5,
+    }
+}
+
 #[test]
 fn fidelity_bounds() {
     let mut failures = Vec::new();
+    let mut checked = 0;
     for f in FIXTURES {
         let img = load(f);
         for o in MODES.iter().filter(|o| o.order == SlotOrder::Wallpaper) {
@@ -141,9 +152,10 @@ fn fidelity_bounds() {
                 if src.c < 0.04 {
                     continue;
                 }
+                checked += 1;
                 let fin = p.colors[slot + 1].to_lab().to_lch();
                 let dh = hue_diff(fin.h, src.h);
-                if dh > 10.0 || fin.c < 0.7 * src.c {
+                if dh > 10.0 || fin.c < min_chroma_kept(o.mode) * src.c {
                     failures.push(format!(
                         "{f} {:?} color{}: src l={:.3} c={:.3} h={:.1}, final {} l={:.3} c={:.3} h={:.1}",
                         o.mode,
@@ -161,10 +173,12 @@ fn fidelity_bounds() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(checked > 0, "no accent had a source to check");
 }
 
 #[test]
 fn ansi_slots_near_anchors() {
+    let mut checked = 0;
     for f in ["pal-plasma.png", "pal-twotone.png", "pal-bw.png"] {
         let img = load(f);
         for o in MODES.iter().filter(|o| o.order == SlotOrder::Ansi) {
@@ -172,6 +186,7 @@ fn ansi_slots_near_anchors() {
             for (slot, anchor) in ANCHORS.iter().enumerate() {
                 let lch = p.colors[slot + 1].to_lab().to_lch();
                 if lch.c >= 0.02 {
+                    checked += 1;
                     let d = hue_diff(lch.h, *anchor);
                     assert!(
                         d <= 45.0,
@@ -183,6 +198,7 @@ fn ansi_slots_near_anchors() {
             }
         }
     }
+    assert!(checked > 0, "no ANSI accent had enough chroma to check");
 }
 
 #[test]
