@@ -517,52 +517,70 @@ fn decode_block(
     Ok(())
 }
 
-/// Decodes a baseline scan starting at `pos`. Returns the offset of the
-/// marker that follows the entropy-coded data.
-fn decode_scan(
+/// Receives the blocks of a scan in coding order.
+trait ScanUnits {
+    /// Decodes the block at (`bx`, `by`) of the scan's `slot`th component.
+    fn block(&mut self, r: &mut BitReader, slot: usize, bx: usize, by: usize) -> Result<(), Error>;
+
+    /// Resets the entropy decoder state after a restart marker.
+    fn restart(&mut self);
+}
+
+/// The unit grid of one scan and the block layout of each unit.
+struct ScanLayout {
+    units_x: usize,
+    units_y: usize,
+    /// Blocks per unit of each scan component, as (horizontal, vertical).
+    /// A single-component scan has one block per unit.
+    blocks: Vec<(usize, usize)>,
+}
+
+impl ScanLayout {
+    /// An interleaved scan visits whole MCUs, while a single-component scan
+    /// visits that component's blocks one at a time.
+    fn new(frame: &Frame, scan: impl ExactSizeIterator<Item = usize>) -> ScanLayout {
+        if scan.len() == 1 {
+            let c = &frame.comps[scan.into_iter().next().unwrap_or(0)];
+            return ScanLayout {
+                units_x: c.scan_bw,
+                units_y: c.scan_bh,
+                blocks: vec![(1, 1)],
+            };
+        }
+        ScanLayout {
+            units_x: frame.mcus_x,
+            units_y: frame.mcus_y,
+            blocks: scan.map(|i| (frame.comps[i].h, frame.comps[i].v)).collect(),
+        }
+    }
+}
+
+/// Walks the units of a scan starting at `pos`, handling restart markers,
+/// and hands each block to `units`. Returns the offset of the marker that
+/// follows the entropy-coded data.
+fn walk_scan(
     data: &[u8],
     pos: usize,
-    frame: &mut Frame,
-    scan: &[ScanComp],
+    layout: &ScanLayout,
     restart_interval: usize,
+    units: &mut impl ScanUnits,
 ) -> Result<usize, Error> {
     let mut r = BitReader::new(data, pos);
-    let mut block = [0i16; 64];
     let mut left = restart_interval;
-    let (units_x, units_y) = if let [only] = scan {
-        let c = &frame.comps[only.index];
-        (c.scan_bw, c.scan_bh)
-    } else {
-        (frame.mcus_x, frame.mcus_y)
-    };
-    for my in 0..units_y {
-        for mx in 0..units_x {
+    for my in 0..layout.units_y {
+        for mx in 0..layout.units_x {
             if restart_interval > 0 {
                 if left == 0 {
                     r.restart();
-                    for sc in scan {
-                        frame.comps[sc.index].dc_pred = 0;
-                    }
+                    units.restart();
                     left = restart_interval;
                 }
                 left -= 1;
             }
-            if let [only] = scan {
-                let comp = &mut frame.comps[only.index];
-                let dc_only = comp.ss == 1;
-                block.fill(0);
-                decode_block(&mut r, only, &mut comp.dc_pred, &mut block, dc_only)?;
-                comp.put_block(mx, my, &block);
-                continue;
-            }
-            for sc in scan {
-                let comp = &mut frame.comps[sc.index];
-                let dc_only = comp.ss == 1;
-                for by in 0..comp.v {
-                    for bx in 0..comp.h {
-                        block.fill(0);
-                        decode_block(&mut r, sc, &mut comp.dc_pred, &mut block, dc_only)?;
-                        comp.put_block(mx * comp.h + bx, my * comp.v + by, &block);
+            for (slot, &(h, v)) in layout.blocks.iter().enumerate() {
+                for by in 0..v {
+                    for bx in 0..h {
+                        units.block(&mut r, slot, mx * h + bx, my * v + by)?;
                     }
                 }
             }
@@ -572,6 +590,50 @@ fn decode_scan(
         }
     }
     Ok(r.end_of_scan())
+}
+
+/// Decodes a baseline scan block by block straight into the sample planes.
+struct BaselineScan<'f, 's, 't> {
+    comps: &'f mut [Component],
+    scan: &'s [ScanComp<'t>],
+    block: [i16; 64],
+}
+
+impl ScanUnits for BaselineScan<'_, '_, '_> {
+    #[inline]
+    fn block(&mut self, r: &mut BitReader, slot: usize, bx: usize, by: usize) -> Result<(), Error> {
+        let sc = &self.scan[slot];
+        let comp = &mut self.comps[sc.index];
+        let dc_only = comp.ss == 1;
+        self.block.fill(0);
+        decode_block(r, sc, &mut comp.dc_pred, &mut self.block, dc_only)?;
+        comp.put_block(bx, by, &self.block);
+        Ok(())
+    }
+
+    fn restart(&mut self) {
+        for sc in self.scan {
+            self.comps[sc.index].dc_pred = 0;
+        }
+    }
+}
+
+/// Decodes a baseline scan starting at `pos`. Returns the offset of the
+/// marker that follows the entropy-coded data.
+fn decode_scan(
+    data: &[u8],
+    pos: usize,
+    frame: &mut Frame,
+    scan: &[ScanComp],
+    restart_interval: usize,
+) -> Result<usize, Error> {
+    let layout = ScanLayout::new(frame, scan.iter().map(|sc| sc.index));
+    let mut units = BaselineScan {
+        comps: &mut frame.comps,
+        scan,
+        block: [0; 64],
+    };
+    walk_scan(data, pos, &layout, restart_interval, &mut units)
 }
 
 /// Decodes a baseline JPEG at 1/`scale` size, where `scale` is 1, 2, 4 or 8.
