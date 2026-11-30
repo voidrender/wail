@@ -1,0 +1,23 @@
+@define-color noti-bg rgba({background.rgb}, 0.9);
+@define-color noti-fg {foreground};
+@define-color noti-bg-hover rgba({color0.rgb}, 0.95);
+@define-color noti-bg-focus rgba({color2.rgb}, 0.9);
+@define-color noti-close-bg rgba({color1.rgb}, 0.5);
+@define-color noti-close-bg-hover rgba({color1.rgb}, 0.8);
+@define-color noti-urgent rgba({color1.rgb}, 0.9);
+
+@define-color cc-bg rgba({background.rgb}, 0.85);
+@define-color cc-border {color4};
+
+@define-color background-alt alpha(@color0, .4);
+
+@define-color color0 {color0};
+@define-color color1 {color1};
+@define-color color2 {color2};
+@define-color color3 {color3};
+@define-color color4 {color4};
+@define-color color5 {color5};
+@define-color color6 {color6};
+@define-color color7 {color7};
+@define-color background {background};
+@define-color foreground {foreground};
