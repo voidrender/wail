@@ -80,9 +80,6 @@ const PNG_SET: &[&str] = &[
     "small-7x3-adam7",
 ];
 
-/// Fixtures where the reference tool rounds differently, so ±1 is allowed.
-const TOLERANT: &[&str] = &["gray16", "rgb16", "rgba16", "graya8", "rgba8"];
-
 #[test]
 fn png_matches_reference() {
     for name in PNG_SET {
@@ -90,12 +87,8 @@ fn png_matches_reference() {
         let img = decode_png(&data).unwrap_or_else(|e| panic!("{name}: {e}"));
         let (w, h, want) = load_ppm(&fixture(&format!("{name}.ppm")));
         assert_eq!((img.width, img.height), (w, h), "{name} size");
-        let tol = i32::from(TOLERANT.contains(name));
         for (i, (g, e)) in img.pixels.iter().zip(&want).enumerate() {
-            let ok = (i32::from(g.r) - i32::from(e.r)).abs() <= tol
-                && (i32::from(g.g) - i32::from(e.g)).abs() <= tol
-                && (i32::from(g.b) - i32::from(e.b)).abs() <= tol;
-            assert!(ok, "{name} pixel {i}: got {g:?}, want {e:?}");
+            assert_eq!(g, e, "{name} pixel {i}");
         }
     }
 }
