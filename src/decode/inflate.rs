@@ -190,7 +190,6 @@ impl Huffman {
 ///
 /// `max_len` is a hard cap on the output size. Output that would exceed it
 /// is reported as corrupt.
-#[allow(dead_code)]
 pub(crate) fn zlib_decompress(data: &[u8], max_len: usize) -> Result<Vec<u8>, Error> {
     let (&cmf, &flg) = match data {
         [a, b, ..] => (a, b),

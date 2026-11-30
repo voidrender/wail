@@ -1,7 +1,14 @@
 mod color;
 mod decode;
+mod image;
 
 pub use color::{Lab, Lch, Rgb, contrast, hue_diff};
+pub use image::Image;
+
+#[doc(hidden)]
+pub mod __internal {
+    pub use crate::decode::png::decode_png;
+}
 
 use std::fmt;
 
