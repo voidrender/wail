@@ -96,6 +96,13 @@ pub(crate) const SEPARATE_MAX_L_STEPS: i32 = 30;
 /// leaves the gamut doesn't wash it out.
 pub(crate) const SEPARATE_MIN_CHROMA_KEEP: f32 = 0.9;
 
+/// Share of a source cluster's chroma an accent keeps in dark mode, the
+/// spec's fidelity bound (ruling R14).
+pub(crate) const FIDELITY_MIN_C_DARK: f32 = 0.7;
+/// Share kept in light mode, lower because light saturated hues must darken
+/// to reach the accent contrast on a near-white background (ruling R14).
+pub(crate) const FIDELITY_MIN_C_LIGHT: f32 = 0.5;
+
 /// WCAG minimum for `color1`-`color6`: the AA level for normal text.
 pub(crate) const ACCENT_CONTRAST: f32 = 4.5;
 /// Minimum for `color9`-`color14`, above the accents so bright reads as

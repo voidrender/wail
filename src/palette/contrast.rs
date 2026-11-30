@@ -6,8 +6,9 @@ use super::{
     ACCENT_CONTRAST, ACCENT_MAX_L_DARK, ACCENT_MIN_FINAL_DIST, ACCENT_MIN_L_LIGHT, ANSI_ANCHORS,
     ANSI_MAX_DRIFT, ANSI_MIN_C, BRIGHT_C_SCALE, BRIGHT_CONTRAST, BRIGHT_L_STEP, BRIGHT_MAX_L_DARK,
     BRIGHT_MIN_L_LIGHT, C15_L_STEP, DIM_CONTRAST_MAX, DIM_CONTRAST_MIN, FG_L_DARK, FG_L_LIGHT,
-    FG_MAX_C, Mode, NUDGE_L, Options, SEARCH_STEPS, SEPARATE_HUE_STEP, SEPARATE_MAX_HUE_SHIFT,
-    SEPARATE_MAX_L_STEPS, SEPARATE_MIN_CHROMA_KEEP, SlotOrder, TEXT_CONTRAST,
+    FG_MAX_C, FIDELITY_MIN_C_DARK, FIDELITY_MIN_C_LIGHT, Mode, NUDGE_L, Options, SEARCH_STEPS,
+    SEPARATE_HUE_STEP, SEPARATE_MAX_HUE_SHIFT, SEPARATE_MAX_L_STEPS, SEPARATE_MIN_CHROMA_KEEP,
+    SlotOrder, TEXT_CONTRAST,
 };
 use crate::{Lch, Rgb, contrast, hue_diff};
 
@@ -124,10 +125,17 @@ fn keep_headroom(mut c: Lch, bg: Rgb, mode: Mode) -> Lch {
 /// Moves accents that land within [`ACCENT_MIN_FINAL_DIST`] of an earlier
 /// one. It tries lightness offsets inside the contrast window first, then
 /// small hue shifts. A candidate must keep the accent contrast, headroom for
-/// its bright pair, most of its chroma, and (in `--ansi` order) its anchor.
+/// its bright pair, most of its chroma (and the fidelity share of its source
+/// cluster's), and (in `--ansi` order) its anchor.
 /// Hue never moves more than [`SEPARATE_MAX_HUE_SHIFT`], well inside the
 /// fidelity bound.
-fn separate(accents: &mut [Lch; 6], anchors: &[Option<f32>; 6], bg: Rgb, mode: Mode) {
+fn separate(
+    accents: &mut [Lch; 6],
+    sources: &[Option<Lch>; 6],
+    anchors: &[Option<f32>; 6],
+    bg: Rgb,
+    mode: Mode,
+) {
     for i in 1..6 {
         let clashes = |c: Rgb, accents: &[Lch; 6]| {
             let lab = c.to_lab();
@@ -139,6 +147,15 @@ fn separate(accents: &mut [Lch; 6], anchors: &[Option<f32>; 6], bg: Rgb, mode: M
             continue;
         }
         let a = accents[i].gamut_map();
+        // Chroma must stay near the fitted accent's and, for a cluster
+        // accent, above the fidelity share of its source (ruling R14).
+        let fidelity = match mode {
+            Mode::Dark => FIDELITY_MIN_C_DARK,
+            Mode::Light => FIDELITY_MIN_C_LIGHT,
+        };
+        let min_c = sources[i]
+            .map_or(0.0, |src| fidelity * src.c)
+            .max(SEPARATE_MIN_CHROMA_KEEP * a.c);
         let valid = |cand: Lch| {
             let rgb = cand.to_rgb();
             let got = rgb.to_lab().to_lch();
@@ -148,7 +165,7 @@ fn separate(accents: &mut [Lch; 6], anchors: &[Option<f32>; 6], bg: Rgb, mode: M
             };
             contrast(rgb, bg) >= ACCENT_CONTRAST
                 && has_headroom(rgb, mode)
-                && cand.gamut_map().c >= SEPARATE_MIN_CHROMA_KEEP * a.c
+                && cand.gamut_map().c >= min_c
                 && anchored
                 && !clashes(rgb, accents)
         };
@@ -231,7 +248,7 @@ pub(super) fn fill(bg: Rgb, accents: &[Accent; 6], tint: Lch, options: &Options)
     for (i, n) in normals.iter_mut().enumerate() {
         *n = fit_accent(accents[i].lch, bg, mode, anchors[i]);
     }
-    separate(&mut normals, &anchors, bg, mode);
+    separate(&mut normals, &accents.map(|a| a.source), &anchors, bg, mode);
 
     let mut colors = [bg; 16];
     for (i, n) in normals.iter().enumerate() {
@@ -310,7 +327,7 @@ mod tests {
     fn separate_spreads_identical_accents_within_bounds() {
         let bg = Rgb { r: 0, g: 0, b: 0 };
         let mut accents = same_six();
-        separate(&mut accents, &[None; 6], bg, Mode::Dark);
+        separate(&mut accents, &[None; 6], &[None; 6], bg, Mode::Dark);
         check_separated(&accents, bg, Mode::Dark);
     }
 
@@ -322,8 +339,36 @@ mod tests {
             b: 255,
         };
         let mut accents = same_six().map(|a| Lch { l: 0.45, ..a });
-        separate(&mut accents, &[Some(29.0); 6], bg, Mode::Light);
+        separate(&mut accents, &[None; 6], &[Some(29.0); 6], bg, Mode::Light);
         check_separated(&accents, bg, Mode::Light);
+    }
+
+    #[test]
+    fn separate_keeps_source_chroma() {
+        // Blue near its gamut edge, where lightness moves cost chroma. The
+        // fitted accents start at 72% of their source's chroma, just above
+        // the 70% dark-mode fidelity bound.
+        let bg = Rgb { r: 0, g: 0, b: 0 };
+        let edge = Lch {
+            l: 0.7,
+            c: 0.4,
+            h: 264.0,
+        }
+        .gamut_map();
+        let source = Lch {
+            c: edge.c / 0.72,
+            ..edge
+        };
+        let mut accents = [edge; 6];
+        separate(&mut accents, &[Some(source); 6], &[None; 6], bg, Mode::Dark);
+        for (i, a) in accents.iter().enumerate() {
+            let c = a.gamut_map().c;
+            assert!(
+                c >= FIDELITY_MIN_C_DARK * source.c,
+                "accent {i} keeps {:.0}% of its source chroma",
+                100.0 * c / source.c
+            );
+        }
     }
 
     #[test]

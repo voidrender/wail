@@ -331,12 +331,16 @@ fn mix(parts: &[(Rgb, usize)]) -> Image {
 /// Rulings R15 and R15a: each bright pair differs from its normal by at
 /// least 0.06 in OKLab lightness on the rounded colors, and brights stay out
 /// of the near-black (light mode, L >= 0.15) and near-white (dark mode,
-/// L <= 0.99) ends, where lightness steps stop being visible. 0.01 allows
+/// L <= 0.99) ends, where lightness steps stop being visible. 0.005 allows
 /// for rounding.
 fn assert_pairs_apart(p: &Palette, light: bool, what: &str) {
     for i in 1..7 {
         let (n, b) = (p.colors[i].to_lab().l, p.colors[i + 8].to_lab().l);
-        let bound_ok = if light { b >= 0.14 } else { b <= 1.0 };
+        let bound_ok = if light {
+            b >= 0.15 - 0.005
+        } else {
+            b <= 0.99 + 0.005
+        };
         assert!(
             bound_ok,
             "{what}: color{} {} has L {b:.3}",
