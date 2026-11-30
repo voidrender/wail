@@ -187,8 +187,11 @@ impl Huffman {
 }
 
 /// Decompresses a zlib stream. The Adler-32 trailer is not verified.
+///
+/// `max_len` is a hard cap on the output size. Output that would exceed it
+/// is reported as corrupt.
 #[allow(dead_code)]
-pub(crate) fn zlib_decompress(data: &[u8], size_hint: usize) -> Result<Vec<u8>, Error> {
+pub(crate) fn zlib_decompress(data: &[u8], max_len: usize) -> Result<Vec<u8>, Error> {
     let (&cmf, &flg) = match data {
         [a, b, ..] => (a, b),
         _ => return Err(Error::Corrupt("zlib stream too short")),
@@ -205,20 +208,22 @@ pub(crate) fn zlib_decompress(data: &[u8], size_hint: usize) -> Result<Vec<u8>, 
     if flg & 0x20 != 0 {
         return Err(Error::Corrupt("zlib preset dictionary not supported"));
     }
-    let mut out = Vec::with_capacity(size_hint.min(1 << 28));
+    let mut out = Vec::new();
+    out.try_reserve_exact(max_len)
+        .map_err(|_| Error::Corrupt("cannot allocate inflate output"))?;
     let mut br = Bits::new(&data[2..]);
     loop {
         br.refill();
         let last = br.take(1)? == 1;
         match br.take(2)? {
-            0 => stored(&mut br, &mut out)?,
+            0 => stored(&mut br, &mut out, max_len)?,
             1 => {
                 let (lit, dist) = fixed_tables()?;
-                codes(&mut br, &mut out, &lit, &dist)?;
+                codes(&mut br, &mut out, &lit, &dist, max_len)?;
             }
             2 => {
                 let (lit, dist) = dynamic_tables(&mut br)?;
-                codes(&mut br, &mut out, &lit, &dist)?;
+                codes(&mut br, &mut out, &lit, &dist, max_len)?;
             }
             _ => return Err(Error::Corrupt("invalid deflate block type")),
         }
@@ -228,7 +233,7 @@ pub(crate) fn zlib_decompress(data: &[u8], size_hint: usize) -> Result<Vec<u8>, 
     }
 }
 
-fn stored(br: &mut Bits, out: &mut Vec<u8>) -> Result<(), Error> {
+fn stored(br: &mut Bits, out: &mut Vec<u8>, max_len: usize) -> Result<(), Error> {
     let at = br.align();
     let hdr = br
         .data
@@ -243,6 +248,9 @@ fn stored(br: &mut Bits, out: &mut Vec<u8>) -> Result<(), Error> {
         .data
         .get(at + 4..at + 4 + len)
         .ok_or(Error::Corrupt("truncated stored block"))?;
+    if body.len() > max_len - out.len() {
+        return Err(over_cap());
+    }
     out.extend_from_slice(body);
     br.pos = at + 4 + len;
     Ok(())
@@ -304,12 +312,25 @@ fn dynamic_tables(br: &mut Bits) -> Result<(Huffman, Huffman), Error> {
     ))
 }
 
-fn codes(br: &mut Bits, out: &mut Vec<u8>, lit: &Huffman, dist: &Huffman) -> Result<(), Error> {
+fn over_cap() -> Error {
+    Error::Corrupt("inflate output exceeds expected size")
+}
+
+fn codes(
+    br: &mut Bits,
+    out: &mut Vec<u8>,
+    lit: &Huffman,
+    dist: &Huffman,
+    max_len: usize,
+) -> Result<(), Error> {
     loop {
         br.refill();
         let (sym, n) = lit.decode(br.buf)?;
         br.consume(n)?;
         if sym < 256 {
+            if out.len() >= max_len {
+                return Err(over_cap());
+            }
             out.push(sym as u8);
             continue;
         }
@@ -327,6 +348,9 @@ fn codes(br: &mut Bits, out: &mut Vec<u8>, lit: &Huffman, dist: &Huffman) -> Res
             return Err(Error::Corrupt("invalid distance symbol"));
         };
         let d = usize::from(dbase) + br.take(u32::from(dextra))? as usize;
+        if len > max_len - out.len() {
+            return Err(over_cap());
+        }
         if d > out.len() {
             return Err(Error::Corrupt("distance beyond start of output"));
         }
@@ -366,9 +390,19 @@ mod tests {
 
     #[test]
     fn truncated_stream_errors() {
+        let want = std::fs::read("tests/fixtures/zlib-payload.raw").unwrap();
         let z = std::fs::read("tests/fixtures/zlib-dynamic.bin").unwrap();
         for cut in [0, 1, 2, 10, z.len() / 2, z.len() - 5] {
-            assert!(zlib_decompress(&z[..cut], 0).is_err());
+            assert!(zlib_decompress(&z[..cut], want.len()).is_err());
+        }
+    }
+
+    #[test]
+    fn output_over_cap_errors() {
+        let want = std::fs::read("tests/fixtures/zlib-payload.raw").unwrap();
+        for f in ["stored", "fixed", "dynamic"] {
+            let z = std::fs::read(format!("tests/fixtures/zlib-{f}.bin")).unwrap();
+            assert!(zlib_decompress(&z, want.len() - 1).is_err(), "{f}");
         }
     }
 
@@ -391,8 +425,8 @@ mod tests {
                 let at = 2 + (seed >> 8) as usize % (m.len() - 2);
                 m[at] ^= 1 << (seed & 7);
             }
-            let _ = zlib_decompress(&m, 0);
-            let _ = zlib_decompress(&m[..i % m.len()], 0);
+            let _ = zlib_decompress(&m, 1 << 20);
+            let _ = zlib_decompress(&m[..i % m.len()], 1 << 20);
         }
     }
 }
