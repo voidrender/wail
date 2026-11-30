@@ -336,6 +336,7 @@ const JPEG_SET: &[&str] = &[
     "optimized",
     "tiny-1x1",
     "odd-9x9",
+    "nonint420",
 ];
 
 fn jpeg_reference(name: &str, scale: u8) -> (u32, u32, Vec<Rgb>) {

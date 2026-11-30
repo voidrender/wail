@@ -68,6 +68,9 @@ jpg() { # jpg <src.ppm> <name> [cjpeg args]
 }
 magick base.ppm -crop 1x1+0+0 +repage PPM:.tmp-1x1.ppm
 magick base.ppm -crop 9x9+0+0 +repage PPM:.tmp-9x9.ppm
+magick -seed 7 -size 75x43 plasma:fractal -depth 8 PPM:.tmp-75x43.ppm
+# One sequential scan per component, so each scan is non-interleaved.
+printf '0;1;2;\n' > .tmp-scans.txt
 
 jpg base.ppm s444 -sample 1x1
 jpg base.ppm s422 -sample 2x1
@@ -81,7 +84,8 @@ jpg base.ppm prog444 -sample 1x1 -progressive
 jpg base.ppm prog-gray -grayscale -progressive
 jpg .tmp-1x1.ppm tiny-1x1
 jpg .tmp-9x9.ppm odd-9x9
-rm -f .tmp-1x1.ppm .tmp-9x9.ppm
+jpg .tmp-75x43.ppm nonint420 -sample 2x2,1x1,1x1 -scans .tmp-scans.txt -restart 1
+rm -f .tmp-1x1.ppm .tmp-9x9.ppm .tmp-75x43.ppm .tmp-scans.txt
 
 # Palette set.
 magick -seed 7 -size 320x200 plasma:fractal "${PNGOPTS[@]}" pal-plasma.png
@@ -205,12 +209,19 @@ for n in prog:
     ok = b"\xff\xc2" in open(d + n + ".jpg", "rb").read()
     print(f"{n}.jpg SOF2={ok}")
     if not ok: bad.append(f"{n}: not progressive")
-for n in ["s444","s422","s420","s440","gray","restart","optimized","tiny-1x1","odd-9x9","pal-plasma"]:
+for n in ["s444","s422","s420","s440","gray","restart","optimized","tiny-1x1","odd-9x9","pal-plasma","nonint420"]:
     if b"\xff\xc2" in open(d + n + ".jpg", "rb").read():
         bad.append(f"{n}.jpg unexpectedly progressive")
-ok = b"\xff\xdd" in open(d + "restart.jpg", "rb").read()
-print(f"restart.jpg DRI={ok}")
-if not ok: bad.append("restart.jpg: no DRI")
+for n in ["restart", "nonint420"]:
+    ok = b"\xff\xdd" in open(d + n + ".jpg", "rb").read()
+    print(f"{n}.jpg DRI={ok}")
+    if not ok: bad.append(f"{n}.jpg: no DRI")
+# nonint420 must be baseline with three single-component scans.
+b = open(d + "nonint420.jpg", "rb").read()
+sos = [b[i + 4] for i in range(len(b) - 4) if b[i:i+2] == b"\xff\xda"]
+ok = b"\xff\xc0" in b and sos == [1, 1, 1]
+print(f"nonint420.jpg SOF0 scans={sos}")
+if not ok: bad.append(f"nonint420.jpg: expected SOF0 with 3 one-component scans, got {sos}")
 # Reference ppm magic must be P6.
 import glob
 for p in glob.glob(d + "*.ppm"):
