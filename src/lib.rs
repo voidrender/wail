@@ -7,6 +7,7 @@ pub use image::Image;
 
 #[doc(hidden)]
 pub mod __internal {
+    pub use crate::decode::jpeg::{decode_jpeg, jpeg_size};
     pub use crate::decode::png::decode_png;
 }
 

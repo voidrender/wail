@@ -1,0 +1,631 @@
+//! Baseline JPEG decoding with libjpeg-style scaled output.
+//!
+//! Decoding runs in three stages so progressive support can reuse the later
+//! ones: entropy decoding produces coefficient blocks, `Component::put_block`
+//! runs the (possibly reduced) IDCT into a per-component sample plane, and
+//! `Frame::finish` upsamples chroma and converts to RGB.
+
+mod huffman;
+mod idct;
+
+use crate::{Error, Image, Rgb};
+use huffman::{BitReader, HuffTable};
+
+/// Largest decoded RGB buffer accepted, in bytes.
+const MAX_RAW: u64 = 1 << 30;
+
+/// Zigzag index to natural (row-major) index, padded like libjpeg so a
+/// corrupt run length lands on the last coefficient instead of overflowing.
+const ZIGZAG: [u8; 80] = [
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
+    13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59,
+    52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63,
+    63, 63, 63, 63, 63, 63,
+];
+
+const SOI: u8 = 0xd8;
+const EOI: u8 = 0xd9;
+const SOS: u8 = 0xda;
+
+/// Walks the marker segments of a JPEG file.
+struct Markers<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Markers<'a> {
+    fn new(data: &'a [u8]) -> Result<Markers<'a>, Error> {
+        if data.len() < 2 || data[0] != 0xff || data[1] != SOI {
+            return Err(Error::Corrupt("missing JPEG SOI marker"));
+        }
+        Ok(Markers { data, pos: 2 })
+    }
+
+    /// Returns the next marker and its segment body, or `None` at the end
+    /// of the data. Bytes between segments that are not markers are skipped,
+    /// as libjpeg does.
+    fn next(&mut self) -> Result<Option<(u8, &'a [u8])>, Error> {
+        let d = self.data;
+        loop {
+            while self.pos < d.len() && d[self.pos] != 0xff {
+                self.pos += 1;
+            }
+            while self.pos < d.len() && d[self.pos] == 0xff {
+                self.pos += 1;
+            }
+            let Some(&marker) = d.get(self.pos) else {
+                return Ok(None);
+            };
+            self.pos += 1;
+            match marker {
+                0x00 => continue,
+                0x01 | 0xd0..=0xd7 | SOI | EOI => return Ok(Some((marker, &[]))),
+                _ => {}
+            }
+            let len = d
+                .get(self.pos..self.pos + 2)
+                .map(|b| usize::from(u16::from_be_bytes([b[0], b[1]])))
+                .ok_or(Error::Corrupt("truncated marker segment"))?;
+            if len < 2 {
+                return Err(Error::Corrupt("invalid marker segment length"));
+            }
+            let body = d
+                .get(self.pos + 2..self.pos + len)
+                .ok_or(Error::Corrupt("marker segment runs past end of file"))?;
+            self.pos += len;
+            return Ok(Some((marker, body)));
+        }
+    }
+}
+
+/// Maps an unsupported SOF marker to its error, or `None` for a supported
+/// or non-SOF marker.
+fn unsupported_sof(marker: u8) -> Option<Error> {
+    match marker {
+        0xc2 => Some(Error::Unsupported("progressive JPEG")),
+        0xc3 => Some(Error::Unsupported("lossless JPEG")),
+        0xc5..=0xc7 => Some(Error::Unsupported("hierarchical JPEG")),
+        0xc9..=0xcb | 0xcd..=0xcf => Some(Error::Unsupported("arithmetic-coded JPEG")),
+        _ => None,
+    }
+}
+
+fn is_sof(marker: u8) -> bool {
+    matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf)
+}
+
+/// Reads width and height from an SOF body.
+fn sof_size(body: &[u8]) -> Result<(u32, u32), Error> {
+    if body.len() < 6 {
+        return Err(Error::Corrupt("truncated SOF segment"));
+    }
+    let h = u32::from(u16::from_be_bytes([body[1], body[2]]));
+    let w = u32::from(u16::from_be_bytes([body[3], body[4]]));
+    if w == 0 || h == 0 {
+        return Err(Error::Corrupt("zero image dimension"));
+    }
+    Ok((w, h))
+}
+
+/// Reads the image dimensions, parsing only the segments before SOF.
+pub fn jpeg_size(data: &[u8]) -> Result<(u32, u32), Error> {
+    let mut markers = Markers::new(data)?;
+    while let Some((marker, body)) = markers.next()? {
+        if is_sof(marker) {
+            return sof_size(body);
+        }
+        if marker == SOS || marker == EOI {
+            break;
+        }
+    }
+    Err(Error::Corrupt("missing SOF marker"))
+}
+
+/// One image component and its decoded sample plane.
+struct Component {
+    id: u8,
+    h: usize,
+    v: usize,
+    tq: usize,
+    /// Quantization table, latched at the component's first scan as libjpeg
+    /// does.
+    quant: Option<[u16; 64]>,
+    /// IDCT output size: 8, 4, 2 or 1 samples per block side.
+    ss: usize,
+    /// Blocks decoded by a non-interleaved scan of this component.
+    scan_bw: usize,
+    scan_bh: usize,
+    /// Sample plane covering whole MCUs.
+    plane: Vec<u8>,
+    stride: usize,
+    /// Replication factors from plane samples to output pixels.
+    rx: usize,
+    ry: usize,
+    dc_pred: i32,
+    scanned: bool,
+}
+
+impl Component {
+    /// Runs the IDCT for block (`bx`, `by`) into the sample plane.
+    fn put_block(&mut self, bx: usize, by: usize, coef: &[i16; 64]) {
+        let quant = self.quant.as_ref().unwrap_or(&[0; 64]);
+        let start = by * self.ss * self.stride + bx * self.ss;
+        idct::idct(self.ss, coef, quant, &mut self.plane[start..], self.stride);
+    }
+}
+
+/// Frame header data plus the decoded planes.
+struct Frame {
+    width: usize,
+    height: usize,
+    comps: Vec<Component>,
+    mcus_x: usize,
+    mcus_y: usize,
+    /// Output pixels per image pixel, as a divisor.
+    scale: usize,
+}
+
+impl Frame {
+    fn new(body: &[u8], scale: usize) -> Result<Frame, Error> {
+        let (w, h) = sof_size(body)?;
+        match body[0] {
+            8 => {}
+            12 => return Err(Error::Unsupported("12-bit JPEG")),
+            _ => return Err(Error::Corrupt("invalid sample precision")),
+        }
+        let n = usize::from(body[5]);
+        match n {
+            1 | 3 => {}
+            2 => return Err(Error::Unsupported("2-component JPEG")),
+            4 => return Err(Error::Unsupported("4-component (CMYK) JPEG")),
+            _ => return Err(Error::Corrupt("invalid component count")),
+        }
+        if body.len() != 6 + 3 * n {
+            return Err(Error::Corrupt("invalid SOF length"));
+        }
+        let out_w = u64::from(w).div_ceil(scale as u64);
+        let out_h = u64::from(h).div_ceil(scale as u64);
+        if out_w * out_h * 3 > MAX_RAW {
+            return Err(Error::Unsupported("image too large"));
+        }
+        let mut specs: Vec<(u8, usize, usize, usize)> = Vec::with_capacity(n);
+        for c in body[6..].chunks_exact(3) {
+            let (hs, vs) = (usize::from(c[1] >> 4), usize::from(c[1] & 15));
+            if !(1..=4).contains(&hs) || !(1..=4).contains(&vs) {
+                return Err(Error::Corrupt("invalid sampling factor"));
+            }
+            if c[2] > 3 {
+                return Err(Error::Corrupt("invalid quantization table id"));
+            }
+            if specs.iter().any(|&(id, ..)| id == c[0]) {
+                return Err(Error::Corrupt("duplicate component id"));
+            }
+            specs.push((c[0], hs, vs, usize::from(c[2])));
+        }
+        let hmax = specs.iter().map(|s| s.1).max().unwrap_or(1);
+        let vmax = specs.iter().map(|s| s.2).max().unwrap_or(1);
+        let (wu, hu) = (w as usize, h as usize);
+        let mcus_x = wu.div_ceil(8 * hmax);
+        let mcus_y = hu.div_ceil(8 * vmax);
+        let min_ss = 8 / scale;
+        let mut comps = Vec::with_capacity(n);
+        for (id, hs, vs, tq) in specs {
+            // libjpeg-turbo's jdmaster.c picks a larger IDCT for subsampled
+            // components so they need less upsampling.
+            let mut ss = min_ss;
+            while ss < 8
+                && (hmax * min_ss).is_multiple_of(hs * ss * 2)
+                && (vmax * min_ss).is_multiple_of(vs * ss * 2)
+            {
+                ss *= 2;
+            }
+            if !(hmax * min_ss).is_multiple_of(hs * ss) || !(vmax * min_ss).is_multiple_of(vs * ss)
+            {
+                return Err(Error::Unsupported("fractional chroma subsampling"));
+            }
+            let stride = mcus_x * hs * ss;
+            comps.push(Component {
+                id,
+                h: hs,
+                v: vs,
+                tq,
+                quant: None,
+                ss,
+                scan_bw: (wu * hs).div_ceil(hmax).div_ceil(8),
+                scan_bh: (hu * vs).div_ceil(vmax).div_ceil(8),
+                plane: vec![0; stride * mcus_y * vs * ss],
+                stride,
+                rx: hmax * min_ss / (hs * ss),
+                ry: vmax * min_ss / (vs * ss),
+                dc_pred: 0,
+                scanned: false,
+            });
+        }
+        Ok(Frame {
+            width: wu,
+            height: hu,
+            comps,
+            mcus_x,
+            mcus_y,
+            scale,
+        })
+    }
+
+    /// Upsamples by replication and converts to RGB, cropping to the scaled
+    /// image size.
+    fn finish(&self, rgb: bool) -> Image {
+        let ow = self.width.div_ceil(self.scale);
+        let oh = self.height.div_ceil(self.scale);
+        let mut pixels = Vec::with_capacity(ow * oh);
+        let mut rows = vec![vec![0u8; ow]; self.comps.len()];
+        for y in 0..oh {
+            for (c, row) in self.comps.iter().zip(rows.iter_mut()) {
+                let src = &c.plane[(y / c.ry) * c.stride..];
+                if c.rx == 1 {
+                    row.copy_from_slice(&src[..ow]);
+                } else {
+                    for (dst, &s) in row.chunks_mut(c.rx).zip(src) {
+                        dst.fill(s);
+                    }
+                }
+            }
+            match rows.as_slice() {
+                [g] => pixels.extend(g.iter().map(|&v| Rgb { r: v, g: v, b: v })),
+                [a, b, c] if rgb => {
+                    pixels.extend(a.iter().zip(b).zip(c).map(|((&r, &g), &b)| Rgb { r, g, b }))
+                }
+                [ys, cbs, crs] => pixels.extend(
+                    ys.iter()
+                        .zip(cbs)
+                        .zip(crs)
+                        .map(|((&y, &cb), &cr)| ycc_to_rgb(y, cb, cr)),
+                ),
+                _ => unreachable!("component count is validated"),
+            }
+        }
+        Image {
+            width: ow as u32,
+            height: oh as u32,
+            pixels,
+        }
+    }
+}
+
+/// Fixed-point YCbCr to RGB conversion tables from libjpeg's jdcolor.c.
+struct ColorTables {
+    cr_r: [i32; 256],
+    cb_b: [i32; 256],
+    cr_g: [i32; 256],
+    cb_g: [i32; 256],
+}
+
+static COLOR: ColorTables = {
+    const ONE_HALF: i32 = 1 << 15;
+    let mut t = ColorTables {
+        cr_r: [0; 256],
+        cb_b: [0; 256],
+        cr_g: [0; 256],
+        cb_g: [0; 256],
+    };
+    let mut i = 0;
+    while i < 256 {
+        let x = i as i32 - 128;
+        t.cr_r[i] = (91881 * x + ONE_HALF) >> 16;
+        t.cb_b[i] = (116130 * x + ONE_HALF) >> 16;
+        t.cr_g[i] = -46802 * x;
+        t.cb_g[i] = -22554 * x + ONE_HALF;
+        i += 1;
+    }
+    t
+};
+
+#[inline]
+fn ycc_to_rgb(y: u8, cb: u8, cr: u8) -> Rgb {
+    let (y, cb, cr) = (i32::from(y), usize::from(cb), usize::from(cr));
+    let t = &COLOR;
+    Rgb {
+        r: (y + t.cr_r[cr]).clamp(0, 255) as u8,
+        g: (y + ((t.cb_g[cb] + t.cr_g[cr]) >> 16)).clamp(0, 255) as u8,
+        b: (y + t.cb_b[cb]).clamp(0, 255) as u8,
+    }
+}
+
+/// Decoder state carried between marker segments.
+struct Decoder {
+    quant: [Option<[u16; 64]>; 4],
+    dc: [Option<Box<HuffTable>>; 4],
+    ac: [Option<Box<HuffTable>>; 4],
+    restart_interval: usize,
+    adobe_transform: Option<u8>,
+    jfif: bool,
+}
+
+impl Decoder {
+    fn dqt(&mut self, mut body: &[u8]) -> Result<(), Error> {
+        while let [pq_tq, rest @ ..] = body {
+            let (pq, tq) = (pq_tq >> 4, usize::from(pq_tq & 15));
+            if pq > 1 || tq > 3 {
+                return Err(Error::Corrupt("invalid DQT table"));
+            }
+            let size = if pq == 0 { 64 } else { 128 };
+            let vals = rest
+                .get(..size)
+                .ok_or(Error::Corrupt("truncated DQT segment"))?;
+            let mut q = [0u16; 64];
+            for k in 0..64 {
+                let v = if pq == 0 {
+                    u16::from(vals[k])
+                } else {
+                    u16::from_be_bytes([vals[2 * k], vals[2 * k + 1]])
+                };
+                q[usize::from(ZIGZAG[k])] = v;
+            }
+            self.quant[tq] = Some(q);
+            body = &rest[size..];
+        }
+        Ok(())
+    }
+
+    fn dht(&mut self, mut body: &[u8]) -> Result<(), Error> {
+        while let [tc_th, rest @ ..] = body {
+            let (tc, th) = (tc_th >> 4, usize::from(tc_th & 15));
+            if tc > 1 || th > 3 {
+                return Err(Error::Corrupt("invalid DHT table"));
+            }
+            let counts: &[u8; 16] = rest
+                .get(..16)
+                .and_then(|c| c.try_into().ok())
+                .ok_or(Error::Corrupt("truncated DHT segment"))?;
+            let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
+            if total > 256 {
+                return Err(Error::Corrupt("invalid Huffman table size"));
+            }
+            let values = rest
+                .get(16..16 + total)
+                .ok_or(Error::Corrupt("truncated DHT segment"))?;
+            let table = Some(Box::new(HuffTable::new(counts, values)?));
+            if tc == 0 {
+                self.dc[th] = table;
+            } else {
+                self.ac[th] = table;
+            }
+            body = &rest[16 + total..];
+        }
+        Ok(())
+    }
+
+    fn app14(&mut self, body: &[u8]) {
+        if body.len() >= 12 && body.starts_with(b"Adobe") {
+            self.adobe_transform = Some(body[11]);
+        }
+    }
+
+    /// True if the three components hold RGB rather than YCbCr, following
+    /// libjpeg's `default_decompress_parms`.
+    fn is_rgb(&self, frame: &Frame) -> bool {
+        if self.jfif {
+            return false;
+        }
+        if let Some(t) = self.adobe_transform {
+            return t == 0;
+        }
+        let ids: Vec<u8> = frame.comps.iter().map(|c| c.id).collect();
+        ids == [b'R', b'G', b'B']
+    }
+}
+
+/// A component taking part in a scan, with its Huffman tables.
+struct ScanComp<'t> {
+    index: usize,
+    dc: &'t HuffTable,
+    ac: &'t HuffTable,
+}
+
+/// Parses an SOS header and returns the scan's components.
+fn scan_header<'t>(
+    body: &[u8],
+    frame: &mut Frame,
+    dec: &'t Decoder,
+) -> Result<Vec<ScanComp<'t>>, Error> {
+    let ns = usize::from(
+        *body
+            .first()
+            .ok_or(Error::Corrupt("truncated SOS segment"))?,
+    );
+    if ns == 0 || ns > frame.comps.len() || body.len() != 4 + 2 * ns {
+        return Err(Error::Corrupt("invalid SOS segment"));
+    }
+    let mut scan: Vec<ScanComp<'t>> = Vec::with_capacity(ns);
+    for s in body[1..1 + 2 * ns].chunks_exact(2) {
+        let index = frame
+            .comps
+            .iter()
+            .position(|c| c.id == s[0])
+            .ok_or(Error::Corrupt("scan references unknown component"))?;
+        if scan.iter().any(|c| c.index == index) {
+            return Err(Error::Corrupt("component repeated in scan"));
+        }
+        let (td, ta) = (usize::from(s[1] >> 4), usize::from(s[1] & 15));
+        let table = |set: &'t [Option<Box<HuffTable>>; 4], i: usize| {
+            set.get(i)
+                .and_then(|t| t.as_deref())
+                .ok_or(Error::Corrupt("scan uses undefined Huffman table"))
+        };
+        let dc = table(&dec.dc, td)?;
+        let ac = table(&dec.ac, ta)?;
+        if dc.max_symbol > 15 {
+            return Err(Error::Corrupt("invalid DC Huffman table"));
+        }
+        let comp = &mut frame.comps[index];
+        if comp.quant.is_none() {
+            comp.quant =
+                Some(dec.quant[comp.tq].ok_or(Error::Corrupt("undefined quantization table"))?);
+        }
+        comp.scanned = true;
+        comp.dc_pred = 0;
+        scan.push(ScanComp { index, dc, ac });
+    }
+    Ok(scan)
+}
+
+/// Decodes one block's coefficients in natural order. When `dc_only` is set
+/// the AC coefficients are parsed but not stored.
+#[inline]
+fn decode_block(
+    r: &mut BitReader,
+    sc: &ScanComp,
+    pred: &mut i32,
+    block: &mut [i16; 64],
+    dc_only: bool,
+) -> Result<(), Error> {
+    let s = r.decode(sc.dc)?;
+    *pred = pred.wrapping_add(r.receive_extend(u32::from(s)));
+    block[0] = *pred as i16;
+    let mut k = 1;
+    while k < 64 {
+        if let Some((run, v)) = r.fast_ac(sc.ac) {
+            if v == 0 {
+                if run != 15 {
+                    break;
+                }
+                k += 16;
+                continue;
+            }
+            k += run;
+            if !dc_only {
+                block[usize::from(ZIGZAG[k])] = v;
+            }
+            k += 1;
+            continue;
+        }
+        let rs = r.decode(sc.ac)?;
+        let (run, size) = (usize::from(rs >> 4), u32::from(rs & 15));
+        if size == 0 {
+            if run != 15 {
+                break;
+            }
+            k += 16;
+            continue;
+        }
+        k += run;
+        let v = r.receive_extend(size);
+        if !dc_only {
+            block[usize::from(ZIGZAG[k])] = v as i16;
+        }
+        k += 1;
+    }
+    Ok(())
+}
+
+/// Decodes a baseline scan starting at `pos`. Returns the offset of the
+/// marker that follows the entropy-coded data.
+fn decode_scan(
+    data: &[u8],
+    pos: usize,
+    frame: &mut Frame,
+    scan: &[ScanComp],
+    restart_interval: usize,
+) -> Result<usize, Error> {
+    let mut r = BitReader::new(data, pos);
+    let mut block = [0i16; 64];
+    let mut left = restart_interval;
+    let (units_x, units_y) = if let [only] = scan {
+        let c = &frame.comps[only.index];
+        (c.scan_bw, c.scan_bh)
+    } else {
+        (frame.mcus_x, frame.mcus_y)
+    };
+    for my in 0..units_y {
+        for mx in 0..units_x {
+            if restart_interval > 0 {
+                if left == 0 {
+                    r.restart();
+                    for sc in scan {
+                        frame.comps[sc.index].dc_pred = 0;
+                    }
+                    left = restart_interval;
+                }
+                left -= 1;
+            }
+            if let [only] = scan {
+                let comp = &mut frame.comps[only.index];
+                let dc_only = comp.ss == 1;
+                block.fill(0);
+                decode_block(&mut r, only, &mut comp.dc_pred, &mut block, dc_only)?;
+                comp.put_block(mx, my, &block);
+                continue;
+            }
+            for sc in scan {
+                let comp = &mut frame.comps[sc.index];
+                let dc_only = comp.ss == 1;
+                for by in 0..comp.v {
+                    for bx in 0..comp.h {
+                        block.fill(0);
+                        decode_block(&mut r, sc, &mut comp.dc_pred, &mut block, dc_only)?;
+                        comp.put_block(mx * comp.h + bx, my * comp.v + by, &block);
+                    }
+                }
+            }
+        }
+        if r.overrun() {
+            return Err(Error::Corrupt("truncated JPEG scan data"));
+        }
+    }
+    Ok(r.end_of_scan())
+}
+
+/// Decodes a baseline JPEG at 1/`scale` size, where `scale` is 1, 2, 4 or 8.
+///
+/// The output matches `djpeg -dct int -nosmooth -scale 1/scale`.
+pub fn decode_jpeg(data: &[u8], scale: u8) -> Result<Image, Error> {
+    if !matches!(scale, 1 | 2 | 4 | 8) {
+        return Err(Error::Unsupported("JPEG scale must be 1, 2, 4 or 8"));
+    }
+    let mut markers = Markers::new(data)?;
+    let mut dec = Decoder {
+        quant: [None; 4],
+        dc: [None, None, None, None],
+        ac: [None, None, None, None],
+        restart_interval: 0,
+        adobe_transform: None,
+        jfif: false,
+    };
+    let mut frame: Option<Frame> = None;
+    while let Some((marker, body)) = markers.next()? {
+        match marker {
+            EOI => break,
+            SOI => return Err(Error::Corrupt("unexpected SOI marker")),
+            0xc0 | 0xc1 => {
+                if frame.is_some() {
+                    return Err(Error::Corrupt("multiple SOF markers"));
+                }
+                frame = Some(Frame::new(body, usize::from(scale))?);
+            }
+            0xc4 => dec.dht(body)?,
+            0xdb => dec.dqt(body)?,
+            0xdd => {
+                let ri = body
+                    .get(..2)
+                    .ok_or(Error::Corrupt("truncated DRI segment"))?;
+                dec.restart_interval = usize::from(u16::from_be_bytes([ri[0], ri[1]]));
+            }
+            0xe0 if body.starts_with(b"JFIF\0") => dec.jfif = true,
+            0xee => dec.app14(body),
+            SOS => {
+                let f = frame.as_mut().ok_or(Error::Corrupt("SOS before SOF"))?;
+                let scan = scan_header(body, f, &dec)?;
+                markers.pos = decode_scan(data, markers.pos, f, &scan, dec.restart_interval)?;
+            }
+            m => {
+                if let Some(e) = unsupported_sof(m) {
+                    return Err(e);
+                }
+            }
+        }
+    }
+    let frame = frame.ok_or(Error::Corrupt("missing SOF marker"))?;
+    if frame.comps.iter().any(|c| !c.scanned) {
+        return Err(Error::Corrupt("component missing from scans"));
+    }
+    Ok(frame.finish(frame.comps.len() == 3 && dec.is_rgb(&frame)))
+}
