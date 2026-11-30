@@ -214,7 +214,7 @@ fn combined_flags() {
 #[test]
 fn json_flag_writes_nothing() {
     let env = Env::new("json");
-    let o = env.run(&["-i", &fixture("pal-plasma.png"), "--json"]);
+    let o = env.run(&["-i", &fixture("pal-plasma.png"), "--json", "-s"]);
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     let c: Colors = serde_json::from_slice(&o.stdout).unwrap();
     assert!(c.special.background.starts_with('#'));
@@ -224,7 +224,7 @@ fn json_flag_writes_nothing() {
 #[test]
 fn print_flag_writes_nothing() {
     let env = Env::new("print");
-    let o = env.run(&["-i", &fixture("pal-plasma.png"), "--print"]);
+    let o = env.run(&["-i", &fixture("pal-plasma.png"), "--print", "-s"]);
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(out.contains('#'), "{out}");
@@ -301,6 +301,20 @@ fn help_and_version() {
 }
 
 #[test]
+fn empty_xdg_cache_home_falls_back_to_home() {
+    let env = Env::new("xdg-empty");
+    let o = Command::new(env!("CARGO_BIN_EXE_wail"))
+        .env("HOME", &env.root)
+        .env("XDG_CACHE_HOME", "")
+        .env("XDG_CONFIG_HOME", env.root.join("config"))
+        .args(["-i", &fixture("pal-plasma.png"), "-q", "-s"])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(env.root.join(".cache/wal/colors.json").is_file());
+}
+
+#[test]
 fn closed_stdout_does_not_panic() {
     let env = Env::new("closed-stdout");
     let mut child = Command::new(env!("CARGO_BIN_EXE_wail"))
@@ -316,6 +330,14 @@ fn closed_stdout_does_not_panic() {
     let o = child.wait_with_output().unwrap();
     assert_ne!(o.status.code(), Some(101), "{}", stderr(&o));
     assert!(!stderr(&o).contains("panicked"), "{}", stderr(&o));
+}
+
+#[test]
+fn i_in_the_middle_of_a_group_exits_2() {
+    let env = Env::new("i-group");
+    let o = env.run(&["-iq", &fixture("pal-plasma.png")]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(stderr(&o).contains("-i must be last in a flag group"));
 }
 
 #[test]
