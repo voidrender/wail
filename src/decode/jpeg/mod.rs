@@ -1,18 +1,24 @@
-//! Baseline JPEG decoding with libjpeg-style scaled output.
+//! Baseline and progressive JPEG decoding with libjpeg-style scaled output.
 //!
-//! Decoding runs in three stages so progressive support can reuse the later
-//! ones: entropy decoding produces coefficient blocks, `Component::put_block`
-//! runs the (possibly reduced) IDCT into a per-component sample plane, and
-//! `Frame::finish` upsamples chroma and converts to RGB.
+//! Decoding runs in three stages: entropy decoding produces coefficient
+//! blocks, `Component::put_block` runs the (possibly reduced) IDCT into a
+//! per-component sample plane, and `Frame::finish` upsamples chroma and
+//! converts to RGB. Baseline scans run the IDCT as each block arrives.
+//! Progressive scans add to coefficients buffered per component, and the IDCT
+//! runs once after the last scan (see `progressive`).
 
 mod huffman;
 mod idct;
+mod progressive;
 
 use crate::{Error, Image, Rgb};
 use huffman::{BitReader, HuffTable};
 
 /// Largest decoded RGB buffer accepted, in bytes.
 const MAX_RAW: u64 = 1 << 30;
+
+/// Largest full-resolution image accepted, in pixels, at any scale.
+const MAX_PIXELS: u64 = 1 << 28;
 
 /// Zigzag index to natural (row-major) index, padded like libjpeg so a
 /// corrupt run length lands on the last coefficient instead of overflowing.
@@ -82,7 +88,6 @@ impl<'a> Markers<'a> {
 /// or non-SOF marker.
 fn unsupported_sof(marker: u8) -> Option<Error> {
     match marker {
-        0xc2 => Some(Error::Unsupported("progressive JPEG")),
         0xc3 => Some(Error::Unsupported("lossless JPEG")),
         0xc5..=0xc7 => Some(Error::Unsupported("hierarchical JPEG")),
         0xc9..=0xcb | 0xcd..=0xcf => Some(Error::Unsupported("arithmetic-coded JPEG")),
@@ -143,6 +148,15 @@ struct Component {
     ry: usize,
     dc_pred: i32,
     scanned: bool,
+    /// Buffered coefficients of a progressive image, `coef_len` per block,
+    /// for the padded block grid `blocks_w` blocks wide. `coef_len` is 1
+    /// when the IDCT reads only the DC coefficient. Empty for baseline.
+    coefs: Vec<i16>,
+    coef_len: usize,
+    blocks_w: usize,
+    /// Successive approximation bit position of each coefficient after the
+    /// scans so far, in zigzag order, or -1 before its first scan.
+    coef_bits: [i8; 64],
 }
 
 impl Component {
@@ -163,11 +177,15 @@ struct Frame {
     mcus_y: usize,
     /// Output pixels per image pixel, as a divisor.
     scale: usize,
+    progressive: bool,
 }
 
 impl Frame {
-    fn new(body: &[u8], scale: usize) -> Result<Frame, Error> {
+    fn new(body: &[u8], scale: usize, progressive: bool) -> Result<Frame, Error> {
         let (w, h) = sof_size(body)?;
+        if u64::from(w) * u64::from(h) > MAX_PIXELS {
+            return Err(Error::Unsupported("image too large"));
+        }
         match body[0] {
             8 => {}
             12 => return Err(Error::Unsupported("12-bit JPEG")),
@@ -224,6 +242,12 @@ impl Frame {
                 return Err(Error::Unsupported("fractional chroma subsampling"));
             }
             let stride = mcus_x * hs * ss;
+            let (blocks_w, coef_len) = (mcus_x * hs, if ss == 1 { 1 } else { 64 });
+            let coefs = if progressive {
+                vec![0; blocks_w * mcus_y * vs * coef_len]
+            } else {
+                Vec::new()
+            };
             comps.push(Component {
                 id,
                 h: hs,
@@ -239,6 +263,10 @@ impl Frame {
                 ry: vmax * min_ss / (vs * ss),
                 dc_pred: 0,
                 scanned: false,
+                coefs,
+                coef_len,
+                blocks_w,
+                coef_bits: [-1; 64],
             });
         }
         Ok(Frame {
@@ -248,6 +276,7 @@ impl Frame {
             mcus_x,
             mcus_y,
             scale,
+            progressive,
         })
     }
 
@@ -414,19 +443,28 @@ impl Decoder {
     }
 }
 
-/// A component taking part in a scan, with its Huffman tables.
+/// A component taking part in a baseline scan, with its Huffman tables.
 struct ScanComp<'t> {
     index: usize,
     dc: &'t HuffTable,
     ac: &'t HuffTable,
 }
 
-/// Parses an SOS header and returns the scan's components.
-fn scan_header<'t>(
-    body: &[u8],
-    frame: &mut Frame,
-    dec: &'t Decoder,
-) -> Result<Vec<ScanComp<'t>>, Error> {
+/// A parsed SOS header. Each component carries the Huffman tables the scan
+/// type needs, and `None` for a table it does not use.
+struct Scan<'t> {
+    comps: Vec<(usize, Option<&'t HuffTable>, Option<&'t HuffTable>)>,
+    /// Spectral selection start and end, in zigzag order.
+    ss: usize,
+    se: usize,
+    /// Successive approximation high and low bit positions.
+    ah: u8,
+    al: u8,
+}
+
+/// Parses an SOS header, checks its parameters and latches the quantization
+/// tables of its components.
+fn scan_header<'t>(body: &[u8], frame: &mut Frame, dec: &'t Decoder) -> Result<Scan<'t>, Error> {
     let ns = usize::from(
         *body
             .first()
@@ -435,25 +473,52 @@ fn scan_header<'t>(
     if ns == 0 || ns > frame.comps.len() || body.len() != 4 + 2 * ns {
         return Err(Error::Corrupt("invalid SOS segment"));
     }
-    let mut scan: Vec<ScanComp<'t>> = Vec::with_capacity(ns);
+    let tail = &body[1 + 2 * ns..];
+    let mut scan = Scan {
+        comps: Vec::with_capacity(ns),
+        ss: usize::from(tail[0]),
+        se: usize::from(tail[1]),
+        ah: tail[2] >> 4,
+        al: tail[2] & 15,
+    };
+    let mut ids = Vec::with_capacity(ns);
     for s in body[1..1 + 2 * ns].chunks_exact(2) {
         let index = frame
             .comps
             .iter()
             .position(|c| c.id == s[0])
             .ok_or(Error::Corrupt("scan references unknown component"))?;
-        if scan.iter().any(|c| c.index == index) {
+        if ids.iter().any(|&(i, _)| i == index) {
             return Err(Error::Corrupt("component repeated in scan"));
         }
-        let (td, ta) = (usize::from(s[1] >> 4), usize::from(s[1] & 15));
+        ids.push((index, s[1]));
+    }
+    // Baseline scans ignore Ss, Se, Ah and Al, as libjpeg does.
+    let (need_dc, need_ac) = if frame.progressive {
+        let indices: Vec<usize> = ids.iter().map(|&(i, _)| i).collect();
+        progressive::check_scan(frame, &indices, &scan)?;
+        (scan.ss == 0 && scan.ah == 0, scan.ss != 0)
+    } else {
+        (true, true)
+    };
+    for (index, tables) in ids {
+        let (td, ta) = (usize::from(tables >> 4), usize::from(tables & 15));
         let table = |set: &'t [Option<Box<HuffTable>>; 4], i: usize| {
             set.get(i)
                 .and_then(|t| t.as_deref())
                 .ok_or(Error::Corrupt("scan uses undefined Huffman table"))
         };
-        let dc = table(&dec.dc, td)?;
-        let ac = table(&dec.ac, ta)?;
-        if dc.max_symbol > 15 {
+        let dc = if need_dc {
+            Some(table(&dec.dc, td)?)
+        } else {
+            None
+        };
+        let ac = if need_ac {
+            Some(table(&dec.ac, ta)?)
+        } else {
+            None
+        };
+        if dc.is_some_and(|t| t.max_symbol > 15) {
             return Err(Error::Corrupt("invalid DC Huffman table"));
         }
         let comp = &mut frame.comps[index];
@@ -463,7 +528,7 @@ fn scan_header<'t>(
         }
         comp.scanned = true;
         comp.dc_pred = 0;
-        scan.push(ScanComp { index, dc, ac });
+        scan.comps.push((index, dc, ac));
     }
     Ok(scan)
 }
@@ -624,9 +689,18 @@ fn decode_scan(
     data: &[u8],
     pos: usize,
     frame: &mut Frame,
-    scan: &[ScanComp],
+    scan: &Scan,
     restart_interval: usize,
 ) -> Result<usize, Error> {
+    let scan = scan
+        .comps
+        .iter()
+        .map(|&(index, dc, ac)| match (dc, ac) {
+            (Some(dc), Some(ac)) => Ok(ScanComp { index, dc, ac }),
+            _ => Err(Error::Corrupt("scan uses undefined Huffman table")),
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let scan = scan.as_slice();
     let layout = ScanLayout::new(frame, scan.iter().map(|sc| sc.index));
     let mut units = BaselineScan {
         comps: &mut frame.comps,
@@ -636,7 +710,7 @@ fn decode_scan(
     walk_scan(data, pos, &layout, restart_interval, &mut units)
 }
 
-/// Decodes a baseline JPEG at 1/`scale` size, where `scale` is 1, 2, 4 or 8.
+/// Decodes a baseline or progressive JPEG at 1/`scale` size, where `scale` is 1, 2, 4 or 8.
 ///
 /// The output matches `djpeg -dct int -nosmooth -scale 1/scale`.
 pub fn decode_jpeg(data: &[u8], scale: u8) -> Result<Image, Error> {
@@ -657,11 +731,11 @@ pub fn decode_jpeg(data: &[u8], scale: u8) -> Result<Image, Error> {
         match marker {
             EOI => break,
             SOI => return Err(Error::Corrupt("unexpected SOI marker")),
-            0xc0 | 0xc1 => {
+            0xc0..=0xc2 => {
                 if frame.is_some() {
                     return Err(Error::Corrupt("multiple SOF markers"));
                 }
-                frame = Some(Frame::new(body, usize::from(scale))?);
+                frame = Some(Frame::new(body, usize::from(scale), marker == 0xc2)?);
             }
             0xc4 => dec.dht(body)?,
             0xdb => dec.dqt(body)?,
@@ -676,7 +750,12 @@ pub fn decode_jpeg(data: &[u8], scale: u8) -> Result<Image, Error> {
             SOS => {
                 let f = frame.as_mut().ok_or(Error::Corrupt("SOS before SOF"))?;
                 let scan = scan_header(body, f, &dec)?;
-                markers.pos = decode_scan(data, markers.pos, f, &scan, dec.restart_interval)?;
+                let ri = dec.restart_interval;
+                markers.pos = if f.progressive {
+                    progressive::decode_scan(data, markers.pos, f, &scan, ri)?
+                } else {
+                    decode_scan(data, markers.pos, f, &scan, ri)?
+                };
             }
             m => {
                 if let Some(e) = unsupported_sof(m) {
@@ -685,9 +764,12 @@ pub fn decode_jpeg(data: &[u8], scale: u8) -> Result<Image, Error> {
             }
         }
     }
-    let frame = frame.ok_or(Error::Corrupt("missing SOF marker"))?;
+    let mut frame = frame.ok_or(Error::Corrupt("missing SOF marker"))?;
     if frame.comps.iter().any(|c| !c.scanned) {
         return Err(Error::Corrupt("component missing from scans"));
+    }
+    if frame.progressive {
+        progressive::finish(&mut frame);
     }
     Ok(frame.finish(frame.comps.len() == 3 && dec.is_rgb(&frame)))
 }

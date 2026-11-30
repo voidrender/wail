@@ -82,6 +82,7 @@ jpg base.ppm optimized -optimize
 jpg base.ppm prog420 -sample 2x2 -progressive
 jpg base.ppm prog444 -sample 1x1 -progressive
 jpg base.ppm prog-gray -grayscale -progressive
+jpg base.ppm prog-restart -sample 2x2 -progressive -restart 1
 jpg .tmp-1x1.ppm tiny-1x1
 jpg .tmp-9x9.ppm odd-9x9
 jpg .tmp-75x43.ppm nonint420 -sample 2x2,1x1,1x1 -scans .tmp-scans.txt -restart 1
@@ -204,7 +205,7 @@ for n, wh in dims.items():
     b = open(d + n + ".png", "rb").read()
     if struct.unpack(">II", b[16:24]) != wh:
         bad.append(f"{n}: wrong size")
-prog = ["prog420", "prog444", "prog-gray"]
+prog = ["prog420", "prog444", "prog-gray", "prog-restart"]
 for n in prog:
     ok = b"\xff\xc2" in open(d + n + ".jpg", "rb").read()
     print(f"{n}.jpg SOF2={ok}")
@@ -212,7 +213,7 @@ for n in prog:
 for n in ["s444","s422","s420","s440","gray","restart","optimized","tiny-1x1","odd-9x9","pal-plasma","nonint420"]:
     if b"\xff\xc2" in open(d + n + ".jpg", "rb").read():
         bad.append(f"{n}.jpg unexpectedly progressive")
-for n in ["restart", "nonint420"]:
+for n in ["restart", "nonint420", "prog-restart"]:
     ok = b"\xff\xdd" in open(d + n + ".jpg", "rb").read()
     print(f"{n}.jpg DRI={ok}")
     if not ok: bad.append(f"{n}.jpg: no DRI")

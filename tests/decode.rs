@@ -589,3 +589,271 @@ fn jpeg_decode_timing() {
         println!("decode_jpeg 1/{scale} best of 10: {best:.2} ms");
     }
 }
+
+const PROG_SET: &[&str] = &["prog420", "prog444", "prog-gray", "prog-restart"];
+
+#[test]
+fn jpeg_progressive_matches_djpeg() {
+    for name in PROG_SET {
+        let data = std::fs::read(fixture(&format!("{name}.jpg"))).unwrap();
+        for scale in [1u8, 2, 4, 8] {
+            let img = decode_jpeg(&data, scale).unwrap_or_else(|e| panic!("{name}/{scale}: {e}"));
+            let (w, h, want) = jpeg_reference(name, scale);
+            assert_eq!((img.width, img.height), (w, h), "{name}/{scale} size");
+            let (worst, total) = channel_error(&img.pixels, &want);
+            println!(
+                "{name} 1/{scale}: max {worst} mean {:.4}",
+                total as f64 / (want.len() * 3) as f64
+            );
+            close(&img.pixels, &want, 3, 0.5);
+        }
+    }
+}
+
+#[test]
+fn jpeg_progressive_rejects_truncated() {
+    let data = std::fs::read(fixture("trunc-prog.jpg")).unwrap();
+    for scale in [1, 2, 4, 8] {
+        assert!(decode_jpeg(&data, scale).is_err(), "1/{scale}");
+    }
+    for name in ["prog420.jpg", "prog-restart.jpg"] {
+        let data = std::fs::read(fixture(name)).unwrap();
+        for end in (0..data.len()).step_by(53) {
+            for scale in [1, 8] {
+                let _ = decode_jpeg(&data[..end], scale);
+            }
+        }
+    }
+}
+
+/// Returns the offsets of every SOS segment body in a JPEG file.
+fn sos_bodies(data: &[u8]) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut pos = 2;
+    while pos + 4 <= data.len() {
+        let marker = data[pos + 1];
+        if marker == 0xd9 {
+            break;
+        }
+        let len = usize::from(u16::from_be_bytes([data[pos + 2], data[pos + 3]]));
+        if marker == 0xda {
+            out.push(pos + 4);
+        }
+        pos += 2 + len;
+        if marker == 0xda {
+            // Skip entropy-coded data up to the next non-RST marker.
+            while data[pos] != 0xff || matches!(data[pos + 1], 0x00 | 0xd0..=0xd7) {
+                pos += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Rebuilds `prog420.jpg` after `edit` rewrites the body of scan `n`.
+fn prog_with(n: usize, edit: impl FnOnce(&mut [u8])) -> Vec<u8> {
+    let mut data = std::fs::read(fixture("prog420.jpg")).unwrap();
+    let start = sos_bodies(&data)[n];
+    let len = usize::from(u16::from_be_bytes([data[start - 2], data[start - 1]])) - 2;
+    edit(&mut data[start..start + len]);
+    data
+}
+
+/// A grayscale progressive JPEG, `width` x 8, built from `scans`, each an
+/// (Ss, Se, Ah/Al byte, entropy data) tuple. Every quantizer is `q` and the
+/// restart interval is `dri` blocks. The DC table holds symbol 0 as the
+/// one-bit code 0. The AC table holds `ac` as codes of equal length (one bit
+/// for one symbol, two bits for two).
+fn tiny_progressive(
+    width: u8,
+    q: u8,
+    dri: u8,
+    ac: &[u8],
+    scans: &[(u8, u8, u8, &[u8])],
+) -> Vec<u8> {
+    let mut counts = [0u8; 16];
+    counts[ac.len() - 1] = ac.len() as u8;
+    let mut segs: Vec<(u8, Vec<u8>)> = vec![
+        (0xdb, [0u8].into_iter().chain([q; 64]).collect()),
+        (0xc2, vec![8, 0, 8, 0, width, 1, 1, 0x11, 0]),
+        (
+            0xc4,
+            [0x00, 1].into_iter().chain([0; 15]).chain([0x00]).collect(),
+        ),
+        (
+            0xc4,
+            [0x10]
+                .into_iter()
+                .chain(counts)
+                .chain(ac.iter().copied())
+                .collect(),
+        ),
+        (0xdd, vec![0, dri]),
+    ];
+    let mut out = jpeg_assemble(&segs, &[]);
+    for &(ss, se, ahal, entropy) in scans {
+        segs = vec![(0xda, vec![1, 1, 0x00, ss, se, ahal])];
+        out.extend_from_slice(&jpeg_assemble(&segs, entropy)[2..]);
+    }
+    out.extend_from_slice(&[0xff, 0xd9]);
+    out
+}
+
+#[test]
+fn jpeg_progressive_hostile_inputs() {
+    // Scan order in prog420: 0 DC first (Al 1), 1 Y AC 1-5, 2 Cr AC, 3 Cb
+    // AC, 4 Y AC 6-63, 5 Y AC refine (Ah 2, Al 1), 6 DC refine, 7-9 AC
+    // refines.
+    let ok = prog_with(0, |_| {});
+    assert_eq!(sos_bodies(&ok).len(), 10);
+    let corrupt: Vec<(&str, Vec<u8>)> = vec![
+        ("dc scan with se 5", prog_with(0, |b| b[8] = 5)),
+        (
+            "ac scan with ss > se",
+            prog_with(1, |b| (b[3], b[4]) = (6, 5)),
+        ),
+        ("ac scan with se 64", prog_with(1, |b| b[4] = 64)),
+        (
+            "ac scan with 3 components",
+            prog_with(0, |b| (b[7], b[8]) = (1, 63)),
+        ),
+        ("al 14", prog_with(0, |b| b[9] = 0x0e)),
+        (
+            "refinement before first scan",
+            prog_with(0, |b| b[9] = 0x10),
+        ),
+        ("ah not previous al", prog_with(5, |b| b[5] = 0x32)),
+        ("al not ah - 1", prog_with(5, |b| b[5] = 0x20)),
+        (
+            "ac scan with undefined table",
+            prog_with(1, |b| b[2] = 0x03),
+        ),
+    ];
+    for (name, data) in &corrupt {
+        for scale in [1, 2, 4, 8] {
+            assert!(
+                matches!(decode_jpeg(data, scale), Err(Error::Corrupt(_))),
+                "{name} at 1/{scale}: {:?}",
+                decode_jpeg(data, scale).map(|i| (i.width, i.height))
+            );
+        }
+    }
+
+    // A DC refinement uses no Huffman table, so undefined ids are fine.
+    let dc_refine = prog_with(6, |b| (b[2], b[4], b[6]) = (0x33, 0x33, 0x33));
+    for scale in [1, 8] {
+        assert_eq!(
+            decode_jpeg(&dc_refine, scale).unwrap(),
+            decode_jpeg(&ok, scale).unwrap()
+        );
+    }
+
+    // EOB runs far longer than the one-block band are harmless.
+    let gray = Rgb {
+        r: 128,
+        g: 128,
+        b: 128,
+    };
+    let eob = [0x7f, 0xfe];
+    let runs = [
+        tiny_progressive(
+            8,
+            1,
+            0,
+            &[0xe0],
+            &[(0, 0, 0x00, &[0x7f]), (1, 63, 0x00, &eob)],
+        ),
+        tiny_progressive(
+            8,
+            1,
+            0,
+            &[0xe0],
+            &[
+                (0, 0, 0x00, &[0x7f]),
+                (1, 63, 0x01, &eob),
+                (1, 63, 0x10, &eob),
+            ],
+        ),
+    ];
+    for data in &runs {
+        for scale in [1, 2, 4, 8] {
+            let img = decode_jpeg(data, scale).unwrap();
+            assert_eq!(img.pixels, vec![gray; img.pixels.len()], "1/{scale}");
+        }
+    }
+
+    // Flipped bytes anywhere in the file never panic.
+    let base = std::fs::read(fixture("prog-restart.jpg")).unwrap();
+    let mut seed = 0x2545_f491_u32;
+    for _ in 0..300 {
+        let mut data = base.clone();
+        for _ in 0..4 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let i = (seed >> 8) as usize % data.len();
+            data[i] ^= (seed >> 24) as u8 | 1;
+        }
+        for scale in [1, 8] {
+            let _ = decode_jpeg(&data, scale);
+        }
+    }
+}
+
+#[test]
+fn jpeg_rejects_over_2_pow_28_pixels() {
+    // 16385 x 16384 is just over 2^28 pixels, but small at 1/8 scale.
+    for sof in [0xc0, 0xc2] {
+        let data = tiny_with(|s| {
+            let seg = s.iter_mut().find(|g| g.0 == 0xc0).unwrap();
+            seg.0 = sof;
+            seg.1[1..5].copy_from_slice(&[0x40, 0x00, 0x40, 0x01]);
+        });
+        for scale in [1, 2, 4, 8] {
+            assert!(
+                matches!(
+                    decode_jpeg(&data, scale),
+                    Err(Error::Unsupported("image too large"))
+                ),
+                "sof {sof:#x} at 1/{scale}"
+            );
+        }
+    }
+}
+
+#[test]
+fn jpeg_progressive_restart_resets_eob_run() {
+    // Two blocks with a restart between them. Block 0 ends in an EOB run of
+    // 2 (AC symbol 0x10 with extra bit 1), which a restart must cut short.
+    // Block 1 then codes AC value +1 (symbol 0x01, bit 1) followed by EOB.
+    // If the run leaked across the restart, block 1 would stay flat.
+    let dc: &[u8] = &[0x7f, 0xff, 0xd0, 0x7f];
+    let ac: &[u8] = &[0x10, 0x01];
+    let first = tiny_progressive(
+        16,
+        64,
+        1,
+        ac,
+        &[(0, 0, 0x00, dc), (1, 63, 0x00, &[0x3f, 0xff, 0xd0, 0x63])],
+    );
+    // The same block 1 value sent as a refinement after an all-zero first
+    // scan.
+    let refine = tiny_progressive(
+        16,
+        64,
+        1,
+        ac,
+        &[
+            (0, 0, 0x00, dc),
+            (1, 63, 0x01, &[0x1f, 0xff, 0xd0, 0x1f]),
+            (1, 63, 0x10, &[0x3f, 0xff, 0xd0, 0x63]),
+        ],
+    );
+    // Every row of djpeg's output for both files.
+    let want = [
+        128, 128, 128, 128, 128, 128, 128, 128, 139, 137, 134, 130, 126, 122, 119, 117,
+    ];
+    for (name, data) in [("first", &first), ("refine", &refine)] {
+        let img = decode_jpeg(data, 1).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let got: Vec<u8> = img.pixels.iter().map(|p| p.r).collect();
+        assert_eq!(got, want.repeat(8), "{name}");
+    }
+}
