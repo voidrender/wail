@@ -51,8 +51,20 @@ pub(crate) const FG_L_LIGHT: f32 = 0.20;
 /// the brightest text slot is visibly brighter.
 pub(crate) const C15_L_STEP: f32 = 0.04;
 /// Lightness offset of a bright accent over its pair, so the pair is
-/// visibly brighter. Also the headroom a normal accent must leave.
+/// visibly brighter.
 pub(crate) const BRIGHT_L_STEP: f32 = 0.08;
+/// Darkest a light-mode bright accent may be. Closer to black, OKLab steps
+/// stop being visible and a pair looks identical (ruling R15).
+pub(crate) const BRIGHT_MIN_L_LIGHT: f32 = 0.25;
+/// Lightest a dark-mode bright accent may be, mirroring
+/// [`BRIGHT_MIN_L_LIGHT`] at the white end (ruling R15).
+pub(crate) const BRIGHT_MAX_L_DARK: f32 = 0.96;
+/// Darkest a light-mode accent may be, so its bright pair still fits above
+/// [`BRIGHT_MIN_L_LIGHT`].
+pub(crate) const ACCENT_MIN_L_LIGHT: f32 = BRIGHT_MIN_L_LIGHT + BRIGHT_L_STEP;
+/// Lightest a dark-mode accent may be, so its bright pair still fits below
+/// [`BRIGHT_MAX_L_DARK`].
+pub(crate) const ACCENT_MAX_L_DARK: f32 = BRIGHT_MAX_L_DARK - BRIGHT_L_STEP;
 /// Chroma scale of a bright accent, so it reads as more vivid, not only
 /// lighter.
 pub(crate) const BRIGHT_C_SCALE: f32 = 1.1;

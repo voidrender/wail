@@ -3,11 +3,11 @@
 
 use super::select::{Accent, rotate_toward};
 use super::{
-    ACCENT_CONTRAST, ACCENT_MIN_FINAL_DIST, ANSI_ANCHORS, ANSI_MAX_DRIFT, ANSI_MIN_C,
-    BRIGHT_C_SCALE, BRIGHT_CONTRAST, BRIGHT_L_STEP, C15_L_STEP, DIM_CONTRAST_MAX, DIM_CONTRAST_MIN,
-    FG_L_DARK, FG_L_LIGHT, FG_MAX_C, Mode, NUDGE_L, Options, SEARCH_STEPS, SEPARATE_HUE_STEP,
-    SEPARATE_MAX_HUE_SHIFT, SEPARATE_MAX_L_STEPS, SEPARATE_MIN_CHROMA_KEEP, SlotOrder,
-    TEXT_CONTRAST,
+    ACCENT_CONTRAST, ACCENT_MAX_L_DARK, ACCENT_MIN_FINAL_DIST, ACCENT_MIN_L_LIGHT, ANSI_ANCHORS,
+    ANSI_MAX_DRIFT, ANSI_MIN_C, BRIGHT_C_SCALE, BRIGHT_CONTRAST, BRIGHT_L_STEP, BRIGHT_MAX_L_DARK,
+    BRIGHT_MIN_L_LIGHT, C15_L_STEP, DIM_CONTRAST_MAX, DIM_CONTRAST_MIN, FG_L_DARK, FG_L_LIGHT,
+    FG_MAX_C, Mode, NUDGE_L, Options, SEARCH_STEPS, SEPARATE_HUE_STEP, SEPARATE_MAX_HUE_SHIFT,
+    SEPARATE_MAX_L_STEPS, SEPARATE_MIN_CHROMA_KEEP, SlotOrder, TEXT_CONTRAST,
 };
 use crate::{Lch, Rgb, contrast, hue_diff};
 
@@ -91,30 +91,33 @@ fn fit_accent(mut lch: Lch, bg: Rgb, mode: Mode, anchor: Option<f32>) -> Lch {
             fitted = fit_contrast(lch, bg, ACCENT_CONTRAST, f32::INFINITY, mode);
         }
     }
-    keep_headroom(fitted, mode)
+    keep_headroom(fitted, bg, mode)
 }
 
-/// Does the rounded color leave a full [`BRIGHT_L_STEP`] of OKLab lightness
-/// before white (dark mode) or black (light mode)? Without it, the bright
-/// pair can't be visibly lighter (or darker).
+/// Is the rounded color inside the accent lightness limits, leaving room
+/// for a visibly different bright pair?
 fn has_headroom(rgb: Rgb, mode: Mode) -> bool {
     let l = rgb.to_lab().l;
     match mode {
-        Mode::Dark => l <= 1.0 - BRIGHT_L_STEP,
-        Mode::Light => l >= BRIGHT_L_STEP,
+        Mode::Dark => l <= ACCENT_MAX_L_DARK,
+        Mode::Light => l >= ACCENT_MIN_L_LIGHT,
     }
 }
 
 /// Moves an accent toward the background until its rounded color has
-/// headroom for its bright pair. It starts within one bright step of the
-/// extreme, so its contrast stays far above the accent minimum.
-fn keep_headroom(mut c: Lch, mode: Mode) -> Lch {
+/// headroom for its bright pair. The limits sit far past the accent minimum
+/// on any allowed background, so contrast holds.
+fn keep_headroom(mut c: Lch, bg: Rgb, mode: Mode) -> Lch {
     for _ in 0..100 {
         if has_headroom(c.to_rgb(), mode) {
             break;
         }
         c.l = (c.l - away(mode) * NUDGE_L).clamp(0.0, 1.0);
     }
+    debug_assert!(
+        contrast(c.to_rgb(), bg) >= ACCENT_CONTRAST,
+        "headroom broke contrast for {c:?}"
+    );
     c
 }
 
@@ -190,7 +193,10 @@ fn bright(n: Lch, bg: Rgb, mode: Mode) -> Rgb {
     let n = n.gamut_map();
     let normal = n.to_rgb();
     let mut b = Lch {
-        l: (n.l + away(mode) * BRIGHT_L_STEP).clamp(0.0, 1.0),
+        l: match mode {
+            Mode::Dark => (n.l + BRIGHT_L_STEP).min(BRIGHT_MAX_L_DARK),
+            Mode::Light => (n.l - BRIGHT_L_STEP).max(BRIGHT_MIN_L_LIGHT),
+        },
         c: n.c * BRIGHT_C_SCALE,
         h: n.h,
     };
