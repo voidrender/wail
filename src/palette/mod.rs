@@ -38,6 +38,18 @@ pub(crate) const BRIGHT_C_SCALE: f32 = 1.1;
 /// Minimum OKLab distance between final accents, since fitting can merge them.
 pub(crate) const ACCENT_MIN_FINAL_DIST: f32 = 0.02;
 
+/// Largest hue shift used to separate two accents. Half the 10° fidelity
+/// bound, leaving room for 8-bit rounding.
+pub(crate) const SEPARATE_MAX_HUE_SHIFT: f32 = 5.0;
+/// Hue step of the separation search, fine enough to find a gap.
+pub(crate) const SEPARATE_HUE_STEP: f32 = 2.5;
+/// Lightness steps (of `NUDGE_L`) tried each way when separating accents,
+/// enough to cross the accent contrast window.
+pub(crate) const SEPARATE_MAX_L_STEPS: i32 = 30;
+/// Share of chroma a separated accent must keep, so a lightness move that
+/// leaves the gamut doesn't wash it out.
+pub(crate) const SEPARATE_MIN_CHROMA_KEEP: f32 = 0.9;
+
 /// Contrast minimums against the background.
 pub(crate) const ACCENT_CONTRAST: f32 = 4.5;
 pub(crate) const BRIGHT_CONTRAST: f32 = 6.0;
