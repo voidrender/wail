@@ -857,3 +857,40 @@ fn jpeg_progressive_restart_resets_eob_run() {
         assert_eq!(got, want.repeat(8), "{name}");
     }
 }
+
+#[test]
+fn png_named_jpg_decodes_as_png() {
+    let img = wail::decode_file(&fixture("png-named.jpg"), 4096).unwrap();
+    assert!(img.width > 0 && img.height > 0);
+}
+
+#[test]
+fn webp_is_unsupported() {
+    match wail::decode_file(&fixture("webp.webp"), 64) {
+        Err(Error::Unsupported("WebP")) => {}
+        other => panic!("unexpected: {other:?}"),
+    }
+}
+
+#[test]
+fn random_bytes_unknown_format() {
+    assert!(matches!(
+        wail::decode_file(&fixture("random.bin"), 64),
+        Err(Error::UnknownFormat)
+    ));
+}
+
+#[test]
+fn pal_plasma_jpg_decodes_small() {
+    let img = wail::decode_file(&fixture("pal-plasma.jpg"), 64).unwrap();
+    let longest = img.width.max(img.height);
+    assert!((64..128).contains(&longest), "longest {longest}");
+}
+
+#[test]
+fn missing_file_is_io_error() {
+    assert!(matches!(
+        wail::decode_file(&fixture("does-not-exist.png"), 64),
+        Err(Error::Io(_))
+    ));
+}

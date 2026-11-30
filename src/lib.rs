@@ -3,6 +3,7 @@ mod decode;
 mod image;
 
 pub use color::{Lab, Lch, Rgb, contrast, hue_diff};
+pub use decode::{decode_bytes, decode_file};
 pub use image::Image;
 
 #[doc(hidden)]
