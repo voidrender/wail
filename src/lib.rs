@@ -1,4 +1,5 @@
 mod color;
+mod decode;
 
 pub use color::{Lab, Lch, Rgb, contrast, hue_diff};
 
