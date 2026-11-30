@@ -9,11 +9,11 @@ use super::{
 };
 use crate::{Lch, Rgb, contrast, hue_diff};
 
-/// Binary search steps over a lightness range of at most 1.
+/// Binary search steps, enough to resolve lightness well below one 8-bit step.
 const SEARCH_STEPS: usize = 24;
-/// Lightness nudge used when separating colors or ordering bright pairs.
+/// Small lightness step for fixes the binary search can't express.
 const NUDGE_L: f32 = 0.01;
-/// `--ansi` accents below this chroma have no meaningful hue to check.
+/// Skips the `--ansi` hue check below this chroma, where hue is rounding noise.
 const ANSI_MIN_C: f32 = 0.02;
 
 fn away(mode: Mode) -> f32 {

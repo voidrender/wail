@@ -17,8 +17,7 @@ pub(super) struct Accent {
     pub source: Option<Lch>,
 }
 
-/// How far `--ansi` rotation brings an off-anchor hue, leaving headroom
-/// below [`ANSI_MAX_DRIFT`] for 8-bit rounding of low-chroma colors.
+/// `--ansi` rotation target, 10° inside the limit to absorb 8-bit rounding.
 const ANSI_ROTATE_TO: f32 = ANSI_MAX_DRIFT - 10.0;
 
 pub(super) fn is_monochrome(clusters: &[Cluster]) -> bool {

@@ -35,11 +35,11 @@ pub(crate) const C15_L_STEP: f32 = 0.04;
 /// Lightness offset and chroma scale of a bright accent over its pair.
 pub(crate) const BRIGHT_L_STEP: f32 = 0.08;
 pub(crate) const BRIGHT_C_SCALE: f32 = 1.1;
-/// Lightness limits for normal accents. They leave room for the bright pair
-/// to be strictly lighter (dark mode) or darker (light mode).
+/// Dark-mode accent lightness cap, so a bright pair can always be lighter.
 pub(crate) const ACCENT_MAX_L_DARK: f32 = 0.96;
+/// Light-mode accent lightness floor, so a bright pair can always be darker.
 pub(crate) const ACCENT_MIN_L_LIGHT: f32 = 0.04;
-/// Minimum OKLab distance between two final accents.
+/// Minimum OKLab distance between final accents, since fitting can merge them.
 pub(crate) const ACCENT_MIN_FINAL_DIST: f32 = 0.02;
 
 /// Contrast minimums against the background.
