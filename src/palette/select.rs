@@ -2,9 +2,9 @@
 
 use super::contrast::fit_contrast;
 use super::{
-    ACCENT_CONTRAST, ACCENT_MAX_L_DARK, ACCENT_MIN_DIST, ACCENT_MIN_L_LIGHT, ANSI_ANCHORS,
-    ANSI_MONO_C, ANSI_ROTATE_TO, BG_MAX_C, BG_MAX_L_DARK, BG_MIN_L_LIGHT, BG_MIN_SHARE, FG_MAX_C,
-    MONO_CHROMA, MONO_L_STEP, Mode, Options, SlotOrder,
+    ACCENT_CONTRAST, ACCENT_MIN_DIST, ANSI_ANCHORS, ANSI_MONO_C, ANSI_ROTATE_TO, BG_MAX_C,
+    BG_MAX_L_DARK, BG_MIN_L_LIGHT, BG_MIN_SHARE, FG_MAX_C, MONO_CHROMA, MONO_L_STEP, MONO_NUDGE_L,
+    MONO_ROUNDING, Mode, Options, SlotOrder,
 };
 use crate::cluster::Cluster;
 use crate::{Lab, Lch, Rgb, hue_diff};
@@ -167,10 +167,9 @@ pub(super) fn pick_accents(clusters: &[Cluster], bg_idx: usize) -> [Accent; 6] {
     accents
 }
 
-/// Accents for a monochrome image. Default order gives tinted grays,
-/// starting at the lightness that meets the accent contrast and spaced
-/// [`MONO_L_STEP`] apart, or closer when that would cross the accent
-/// lightness limits. `--ansi` gives muted colors at each anchor hue.
+/// Accents for a monochrome image. Default order gives tinted grays spaced
+/// [`MONO_L_STEP`] apart, starting at the lightness that meets the accent
+/// contrast. `--ansi` gives muted colors at each anchor hue.
 pub(super) fn mono_accents(tint: Lch, bg: Rgb, options: &Options) -> [Accent; 6] {
     let bg_l = bg.to_lab().l;
     match options.order {
@@ -185,19 +184,31 @@ pub(super) fn mono_accents(tint: Lch, bg: Rgb, options: &Options) -> [Accent; 6]
         SlotOrder::Wallpaper => {
             let start = Lch { l: bg_l, ..tint };
             let base = fit_contrast(start, bg, ACCENT_CONTRAST, f32::INFINITY, options.mode);
-            // The ladder must stay inside the accent lightness limits. When
-            // six grays at MONO_L_STEP don't fit, the step shrinks to fit.
-            let (dir, limit) = match options.mode {
-                Mode::Dark => (1.0, ACCENT_MAX_L_DARK),
-                Mode::Light => (-1.0, ACCENT_MIN_L_LIGHT),
+            let dir = match options.mode {
+                Mode::Dark => 1.0,
+                Mode::Light => -1.0,
             };
-            let step = MONO_L_STEP.min(((limit - base.l) * dir).max(0.0) / 5.0);
             let mut out = [Accent {
                 lch: base,
                 source: None,
             }; 6];
-            for (k, a) in out.iter_mut().enumerate() {
-                a.lch.l = (base.l + dir * step * k as f32).clamp(0.0, 1.0);
+            // Each gray steps MONO_L_STEP from the previous one's rounded
+            // lightness, nudged only if 8-bit rounding lands it more than
+            // MONO_ROUNDING short. Nudging on every shortfall would let the
+            // overshoot pile up past the accent lightness limit.
+            let mut prev = base.to_rgb().to_lab().l;
+            for a in out.iter_mut().skip(1) {
+                let mut l = prev + dir * MONO_L_STEP;
+                for _ in 0..20 {
+                    if (Lch { l, ..base }.to_rgb().to_lab().l - prev) * dir
+                        >= MONO_L_STEP - MONO_ROUNDING
+                    {
+                        break;
+                    }
+                    l += dir * MONO_NUDGE_L;
+                }
+                a.lch.l = l.clamp(0.0, 1.0);
+                prev = a.lch.to_rgb().to_lab().l;
             }
             out
         }

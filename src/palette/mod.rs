@@ -28,6 +28,12 @@ pub(crate) const MONO_CHROMA: f32 = 0.03;
 /// Lightness step between gray accents of a monochrome image, so the six
 /// grays stay distinguishable.
 pub(crate) const MONO_L_STEP: f32 = 0.06;
+/// Lightness nudge that keeps rounded grays [`MONO_L_STEP`] apart, finer
+/// than one 8-bit gray step.
+pub(crate) const MONO_NUDGE_L: f32 = 0.001;
+/// How far 8-bit rounding may pull two grays under [`MONO_L_STEP`] apart.
+/// About a quarter of one gray level, the tolerance ruling R15a allows.
+pub(crate) const MONO_ROUNDING: f32 = 0.001;
 /// Chroma of `--ansi` accents for a monochrome image: enough to read as the
 /// ANSI color, muted enough to suit a gray wallpaper.
 pub(crate) const ANSI_MONO_C: f32 = 0.06;
@@ -53,12 +59,13 @@ pub(crate) const C15_L_STEP: f32 = 0.04;
 /// Lightness offset of a bright accent over its pair, so the pair is
 /// visibly brighter.
 pub(crate) const BRIGHT_L_STEP: f32 = 0.08;
-/// Darkest a light-mode bright accent may be. Closer to black, OKLab steps
-/// stop being visible and a pair looks identical (ruling R15).
-pub(crate) const BRIGHT_MIN_L_LIGHT: f32 = 0.25;
-/// Lightest a dark-mode bright accent may be, mirroring
-/// [`BRIGHT_MIN_L_LIGHT`] at the white end (ruling R15).
-pub(crate) const BRIGHT_MAX_L_DARK: f32 = 0.96;
+/// Darkest a light-mode bright accent may be, so it stays visibly apart
+/// from black. Ruling R15a lowered it from 0.25 so six monochrome grays fit
+/// at the spec's 0.06 spacing.
+pub(crate) const BRIGHT_MIN_L_LIGHT: f32 = 0.15;
+/// Lightest a dark-mode bright accent may be, so it stays visibly apart
+/// from white. Ruling R15a raised it from 0.96 for the same reason.
+pub(crate) const BRIGHT_MAX_L_DARK: f32 = 0.99;
 /// Darkest a light-mode accent may be, so its bright pair still fits above
 /// [`BRIGHT_MIN_L_LIGHT`].
 pub(crate) const ACCENT_MIN_L_LIGHT: f32 = BRIGHT_MIN_L_LIGHT + BRIGHT_L_STEP;

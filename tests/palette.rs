@@ -328,14 +328,15 @@ fn mix(parts: &[(Rgb, usize)]) -> Image {
     }
 }
 
-/// Ruling R15: each bright pair differs from its normal by at least 0.06 in
-/// OKLab lightness on the rounded colors, and brights stay out of the
-/// near-black (light mode, L >= 0.25) and near-white (dark mode, L <= 0.96)
-/// ends, where lightness steps stop being visible. 0.01 allows for rounding.
+/// Rulings R15 and R15a: each bright pair differs from its normal by at
+/// least 0.06 in OKLab lightness on the rounded colors, and brights stay out
+/// of the near-black (light mode, L >= 0.15) and near-white (dark mode,
+/// L <= 0.99) ends, where lightness steps stop being visible. 0.01 allows
+/// for rounding.
 fn assert_pairs_apart(p: &Palette, light: bool, what: &str) {
     for i in 1..7 {
         let (n, b) = (p.colors[i].to_lab().l, p.colors[i + 8].to_lab().l);
-        let bound_ok = if light { b >= 0.24 } else { b <= 0.97 };
+        let bound_ok = if light { b >= 0.14 } else { b <= 1.0 };
         assert!(
             bound_ok,
             "{what}: color{} {} has L {b:.3}",
@@ -382,6 +383,31 @@ fn bright_pairs_stay_distinct_near_black_and_white() {
             check_contrast(&p, o.mode == Mode::Light);
             assert_distinct(&p, &format!("image {n} {o:?}"));
             assert_pairs_apart(&p, o.mode == Mode::Light, &format!("image {n} {o:?}"));
+        }
+    }
+}
+
+#[test]
+fn monochrome_grays_keep_their_spacing() {
+    for f in ["pal-gray.png", "pal-bw.png"] {
+        let img = load(f);
+        for mode in [Mode::Dark, Mode::Light] {
+            let p = generate(
+                &img,
+                &Options {
+                    mode,
+                    order: SlotOrder::Wallpaper,
+                },
+            );
+            let ls: Vec<f32> = p.colors[1..7].iter().map(|c| c.to_lab().l).collect();
+            for w in ls.windows(2) {
+                // The spec spaces monochrome grays 0.06 apart (ruling R15a).
+                // 0.059 allows for rounding to 8 bits.
+                assert!(
+                    (w[1] - w[0]).abs() >= 0.059,
+                    "{f} {mode:?}: grays at L {ls:?}"
+                );
+            }
         }
     }
 }
