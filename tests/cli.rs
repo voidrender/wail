@@ -186,6 +186,26 @@ fn corrupt_image_exits_1() {
 }
 
 #[test]
+fn non_utf8_wallpaper_path_exits_1() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let env = Env::new("non-utf8");
+    let name = OsStr::from_bytes(b"wall\xff.png");
+    fs::copy(fixture("pal-plasma.png"), env.root.join(name)).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_wail"))
+        .env("HOME", &env.root)
+        .env("XDG_CACHE_HOME", env.root.join("cache"))
+        .current_dir(&env.root)
+        .arg("-i")
+        .arg(name)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("not valid UTF-8"), "{}", stderr(&o));
+    assert!(!env.cache().join("colors.json").exists());
+}
+
+#[test]
 fn missing_image_exits_1() {
     let env = Env::new("missing");
     let o = env.run(&["-i", "nope.png", "-s"]);

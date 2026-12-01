@@ -12,10 +12,18 @@ const O_NOCTTY: i32 = 0o400;
 const MAX_DIM: u32 = 256;
 
 pub fn run(a: &Args) -> Result<(), String> {
-    let image =
-        decode_file(&a.image, MAX_DIM).map_err(|e| format!("{}: {e}", a.image.display()))?;
     let wallpaper =
         std::path::absolute(&a.image).map_err(|e| format!("{}: {e}", a.image.display()))?;
+    // colors.json and {wallpaper} hold the path as text. A lossy conversion
+    // would name a different file, so refuse before writing anything.
+    if wallpaper.to_str().is_none() {
+        return Err(format!(
+            "{}: wallpaper path is not valid UTF-8",
+            wallpaper.display()
+        ));
+    }
+    let image =
+        decode_file(&a.image, MAX_DIM).map_err(|e| format!("{}: {e}", a.image.display()))?;
     let options = Options {
         mode: if a.light { Mode::Light } else { Mode::Dark },
         order: if a.ansi {

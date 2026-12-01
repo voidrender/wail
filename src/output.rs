@@ -7,7 +7,9 @@ use std::path::Path;
 use crate::Palette;
 
 impl Palette {
-    /// Renders pywal's colors.json layout with lowercase hex.
+    /// Renders pywal's colors.json layout with lowercase hex. A `wallpaper`
+    /// path that is not valid UTF-8 is written with U+FFFD in place of the
+    /// bad bytes, so callers that need an exact path should check it first.
     pub fn to_json(&self, wallpaper: &Path) -> String {
         let mut out = String::with_capacity(768);
         out.push_str("{\n    \"wallpaper\": \"");
