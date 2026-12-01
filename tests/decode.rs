@@ -174,10 +174,10 @@ fn png_trns_key_makes_matching_pixels_transparent() {
         decode(ihdr(2, 1, 8, 0, 0), &[0, 200], &[0, 200, 100]),
         vec![black, gray(100)]
     );
-    // Gray 1: key 0 hides the black sample, white stays.
+    // Gray 1: key 1 turns the white sample black.
     assert_eq!(
-        decode(ihdr(2, 1, 1, 0, 0), &[0, 0], &[0, 0b1000_0000]),
-        vec![gray(255), black]
+        decode(ihdr(2, 1, 1, 0, 0), &[0, 1], &[0, 0b1000_0000]),
+        vec![black, black]
     );
     // Gray 4: samples 15, 5 against key 15.
     assert_eq!(
