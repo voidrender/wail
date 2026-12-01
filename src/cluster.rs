@@ -105,7 +105,7 @@ pub(crate) fn kmeans(samples: &[(Lab, u32)], k: usize) -> Vec<Cluster> {
     // Lloyd iterations with weighted means, accelerated with Hamerly bounds
     // (upper bound to the assigned center, lower bound to the runner-up).
     // The bounds only skip scans that cannot change an assignment, so the
-    // result matches plain Lloyd.
+    // result matches plain Lloyd except on exact distance ties.
     let n = samples.len();
     let kc = centers.len();
     let mut assign = vec![u32::MAX; n];
