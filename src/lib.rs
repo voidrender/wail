@@ -1,3 +1,25 @@
+//! wail turns a wallpaper into a 16-color terminal palette in pywal's
+//! format. It decodes PNG and JPEG itself, clusters the image's colors in
+//! OKLab, and fits every foreground slot to a minimum WCAG contrast against
+//! the background. The `wail` binary writes pywal's files, and this library
+//! exposes the same steps.
+//!
+//! ```
+//! use std::path::Path;
+//! use wail::{Options, decode_file, generate};
+//!
+//! let path = Path::new(concat!(
+//!     env!("CARGO_MANIFEST_DIR"),
+//!     "/tests/fixtures/pal-plasma.png"
+//! ));
+//! let image = decode_file(path, 256)?;
+//! let palette = generate(&image, &Options::default());
+//! println!("{}", palette.colors[1].hex());
+//! let json = palette.to_json(path);
+//! assert!(json.contains("\"color15\""));
+//! # Ok::<(), wail::Error>(())
+//! ```
+
 mod cluster;
 mod color;
 mod decode;
