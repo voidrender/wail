@@ -18,7 +18,7 @@ A real example from wraith's current pywal output: `color1` is `#4A4340` on back
 
 ## Goals
 
-- Drop-in replacement for the way wraith uses pywal. Switching wraith over means changing `Command::new("wal")` to `Command::new("wail")` in `tui/src/actions/pywal.rs` and nothing else. The flags, output files, and template syntax wraith relies on must keep working.
+- Drop-in replacement for the way wraith uses pywal. Switching wraith over means changing `Command::new("wal")` to `Command::new("wail")` in `tui/src/actions/pywal.rs` and reading from wail's own directories. The flags, output files, and template syntax wraith relies on must keep working. wail's default directories are separate from pywal's `~/.cache/wal`, so the two can be installed side by side. An explicit `--out` can still point into pywal's cache and overwrite its files.
 - Palettes that stay faithful to the wallpaper while meeting contrast minimums against the background.
 - Dark and light palettes from the same image.
 - Deterministic output: the same image and flags always produce the same palette from the same build on the same CPU architecture. Byte-identical output across architectures, Rust versions, or SIMD and scalar paths is not required, so `std` float math and SIMD are allowed. (Builder-check call.)
@@ -85,8 +85,8 @@ wail-only flags:
 | `--ansi` | Hue-anchored slot mapping (see above). |
 | `--print` | Print the palette to stdout as colored swatches with hex codes, and write nothing to disk. |
 | `--json` | Print `colors.json` to stdout and write nothing to disk. |
-| `--out <dir>` | Output directory. Default `$XDG_CACHE_HOME/wal`, falling back to `~/.cache/wal`. |
-| `--templates <dir>` | Template directory. Default `$XDG_CONFIG_HOME/wal/templates`, falling back to `~/.config/wal/templates`. |
+| `--out <dir>` | Output directory. Default `$XDG_CACHE_HOME/wail`, falling back to `~/.cache/wail`. |
+| `--templates <dir>` | Template directory. Default `$XDG_CONFIG_HOME/wail/templates`, falling back to `~/.config/wail/templates`. |
 | `-h`, `--help`, `-V`, `--version` | The usual. |
 
 Exit status is 0 on success and non-zero if the image cannot be read or decoded, or the output directory cannot be written.
@@ -145,7 +145,7 @@ The numeric thresholds above are starting values. The builder should tune them a
 
 Fidelity has two checks (builder-check call):
 
-- Numeric, enforced in tests: outside `--ansi` mode, each accent's final OKLCH hue stays within 10° of its source cluster's hue whenever the source chroma is at least 0.04. Gamut mapping keeps at least 70% of the cluster's chroma.
+- Numeric, enforced in tests: outside `--ansi` mode, each accent's final OKLCH hue stays within 10° of its source cluster's hue whenever the source chroma is at least 0.04. Gamut mapping keeps at least 70% of the cluster's chroma in dark mode and 50% in light mode, where light saturated hues must darken to reach 4.5:1 on a near-white background. Contrast minimums win when the two conflict. For example, pure blue on a near-black background needs lightness near 0.59 to reach 4.5:1, and the sRGB gamut holds only about 68% of its chroma there. In that case the accent keeps the most chroma the gamut allows at that lightness and hue.
 - Visual, reviewed by the project owner: a `contact-sheet` dev tool renders an HTML page showing each corpus image next to its dark and light palettes. Tuning is done when the owner signs off on that page.
 
 ## Library API sketch

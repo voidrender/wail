@@ -1,0 +1,14 @@
+/* Rofi palette, rendered by pywal into ~/.config/rofi/theme.rasi.
+ * Literal braces are doubled because pywal fills this file with str.format. */
+
+* {{
+    bg:          {background}B3;
+    fg:          {foreground};
+    accent:      {color4};
+    ok:          {color2};
+    alert:       {color1};
+
+    surface:     {foreground}14;
+    surface-hi:  {foreground}26;
+    hint:        {foreground}66;
+}}
