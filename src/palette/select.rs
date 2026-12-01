@@ -1,6 +1,6 @@
 //! Background, accent and slot-order selection.
 
-use super::contrast::{fit_contrast, project_accent};
+use super::contrast::{away, fit_contrast, project_accent};
 use super::{
     ACCENT_CONTRAST, ACCENT_MIN_DIST, ANSI_ANCHORS, ANSI_MONO_C, ANSI_ROTATE_TO, BG_MAX_C,
     BG_MAX_L_DARK, BG_MIN_L_LIGHT, BG_MIN_SHARE, FG_MAX_C, MONO_CHROMA, MONO_L_STEP, MONO_NUDGE_L,
@@ -231,10 +231,7 @@ pub(super) fn mono_accents(tint: Lch, bg: Rgb, options: &Options) -> [Accent; 6]
         SlotOrder::Wallpaper => {
             let start = Lch { l: bg_l, ..tint };
             let base = fit_contrast(start, bg, ACCENT_CONTRAST, f32::INFINITY, options.mode);
-            let dir = match options.mode {
-                Mode::Dark => 1.0,
-                Mode::Light => -1.0,
-            };
+            let dir = away(options.mode);
             let mut out = [Accent {
                 lch: base,
                 source: None,

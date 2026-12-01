@@ -12,7 +12,9 @@ use super::{
 };
 use crate::{Lab, Lch, Rgb, contrast, hue_diff};
 
-fn away(mode: Mode) -> f32 {
+/// Sign of a lightness step away from the background: up in dark mode, down
+/// in light mode.
+pub(super) fn away(mode: Mode) -> f32 {
     match mode {
         Mode::Dark => 1.0,
         Mode::Light => -1.0,
