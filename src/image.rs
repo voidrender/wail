@@ -17,9 +17,7 @@ impl Image {
     /// shorter side, so the result is never empty. An image with fewer
     /// pixels than its size implies comes back unchanged.
     pub fn downscale(&self, max_dim: u32) -> Image {
-        let longest = self.width.max(self.height);
-        let shortest = self.width.min(self.height);
-        let f = (longest / max_dim.max(1)).clamp(1, shortest.max(1));
+        let f = downscale_factor(self.width, self.height, max_dim);
         let expected = u64::from(self.width) * u64::from(self.height);
         if f == 1 || (self.pixels.len() as u64) < expected {
             return self.clone();
@@ -52,4 +50,12 @@ impl Image {
             pixels,
         }
     }
+}
+
+/// The box-filter factor [`Image::downscale`] uses for a `width` by `height`
+/// image: `max(1, longest / max_dim)`, capped at the shorter side.
+pub(crate) fn downscale_factor(width: u32, height: u32, max_dim: u32) -> u32 {
+    let longest = width.max(height);
+    let shortest = width.min(height);
+    (longest / max_dim.max(1)).clamp(1, shortest.max(1))
 }

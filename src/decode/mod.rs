@@ -4,6 +4,7 @@ pub(crate) mod png;
 
 use std::path::Path;
 
+use crate::image::downscale_factor;
 use crate::{Error, Image};
 
 /// Largest decoded buffer accepted, in bytes, so a forged header can't force
@@ -30,8 +31,8 @@ pub fn decode_bytes(data: &[u8], max_dim: u32) -> Result<Image, Error> {
     } else {
         return Err(Error::UnknownFormat);
     };
-    // Downscale uses factor max(1, longest / max_dim); skip the copy when it is 1.
-    if img.width.max(img.height) / max_dim <= 1 {
+    // A factor of 1 would only copy the image.
+    if downscale_factor(img.width, img.height, max_dim) == 1 {
         Ok(img)
     } else {
         Ok(img.downscale(max_dim))
