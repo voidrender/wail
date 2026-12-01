@@ -18,7 +18,7 @@ A real example from wraith's current pywal output: `color1` is `#4A4340` on back
 
 ## Goals
 
-- Drop-in replacement for the way wraith uses pywal. Switching wraith over means changing `Command::new("wal")` to `Command::new("wail")` in `tui/src/actions/pywal.rs` and reading from wail's own directories. The flags, output files, and template syntax wraith relies on must keep working. wail never writes to pywal's `~/.cache/wal`, so the two can be installed side by side.
+- Drop-in replacement for the way wraith uses pywal. Switching wraith over means changing `Command::new("wal")` to `Command::new("wail")` in `tui/src/actions/pywal.rs` and reading from wail's own directories. The flags, output files, and template syntax wraith relies on must keep working. wail's default directories are separate from pywal's `~/.cache/wal`, so the two can be installed side by side. An explicit `--out` can still point into pywal's cache and overwrite its files.
 - Palettes that stay faithful to the wallpaper while meeting contrast minimums against the background.
 - Dark and light palettes from the same image.
 - Deterministic output: the same image and flags always produce the same palette from the same build on the same CPU architecture. Byte-identical output across architectures, Rust versions, or SIMD and scalar paths is not required, so `std` float math and SIMD are allowed. (Builder-check call.)
