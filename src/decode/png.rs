@@ -459,6 +459,11 @@ pub fn decode_png(data: &[u8]) -> Result<Image, Error> {
                 seen_iend = true;
                 break;
             }
+            // Bit 5 of the first byte clear marks a critical chunk, which a
+            // decoder must understand to read the image.
+            _ if kind[0].is_ascii_uppercase() => {
+                return Err(Error::Unsupported("unknown critical PNG chunk"));
+            }
             _ => {}
         }
     }

@@ -285,6 +285,24 @@ fn png_hostile_inputs_are_errors() {
         );
     }
 
+    let critical = assemble(&[
+        ihdr(1, 1, 8, 2, 0),
+        png_chunk(b"ZZZZ", &[]),
+        idat(&[0, 1, 2, 3]),
+        iend.clone(),
+    ]);
+    assert!(matches!(
+        decode_png(&critical),
+        Err(Error::Unsupported("unknown critical PNG chunk"))
+    ));
+    let ancillary = assemble(&[
+        ihdr(1, 1, 8, 2, 0),
+        png_chunk(b"zzZz", &[]),
+        idat(&[0, 1, 2, 3]),
+        iend.clone(),
+    ]);
+    assert!(decode_png(&ancillary).is_ok());
+
     let huge = assemble(&[ihdr(0x7fff_ffff, 0x7fff_ffff, 8, 2, 0), iend]);
     assert!(matches!(
         decode_png(&huge),
