@@ -117,8 +117,7 @@ pub(super) fn background(src: Lab, mode: Mode) -> Rgb {
 /// The background's cluster competes only when its chroma is at least
 /// [`BG_MAX_C`] (ruling R13), because the clamp strips its color from the
 /// background. Missing accents are made by rotating the strongest accent's
-/// hue, either in plain 60° steps or spread around the accents already
-/// taken, whichever keeps the six further apart.
+/// hue in even 60° steps.
 pub(super) fn pick_accents(
     clusters: &[Cluster],
     bg_idx: usize,
@@ -152,66 +151,24 @@ pub(super) fn pick_accents(
         }
     }
 
-    // Missing accents rotate the strongest one's hue: even 60° steps, then
-    // the 30° offsets between them.
+    // Missing accents rotate the strongest one's hue in even 60° steps.
     let strongest = taken[0].0.lch;
-    let rotations: Vec<(Accent, Lab)> = [
-        60.0, 120.0, 180.0, 240.0, 300.0, 30.0, 90.0, 150.0, 210.0, 270.0, 330.0,
-    ]
-    .map(|deg: f32| {
-        let lch = Lch {
-            h: (strongest.h + deg).rem_euclid(360.0),
-            ..strongest
-        };
-        (Accent { lch, source: None }, project_accent(lch, bg, mode))
-    })
-    .into();
-    // The spec's plain rotation takes the 60° steps in order. The spread
-    // fill takes the first rotation far enough from every accent so far,
-    // or failing that the one furthest from them. Whichever leaves the
-    // accents further apart wins, so a low-chroma wallpaper keeps its
-    // evenly spaced rotation.
-    let mut plain = taken.clone();
-    plain.extend(rotations.iter().take(6 - taken.len()));
-    let mut spread = taken;
-    let mut left = rotations;
-    while spread.len() < 6 {
-        let gap = |r: &(Accent, Lab)| {
-            spread
-                .iter()
-                .map(|t| t.1.distance(r.1))
-                .fold(f32::INFINITY, f32::min)
-        };
-        let pick = left
-            .iter()
-            .position(|r| gap(r) >= ACCENT_MIN_DIST)
-            .unwrap_or_else(|| {
-                (0..left.len())
-                    .rev()
-                    .max_by(|&i, &j| gap(&left[i]).total_cmp(&gap(&left[j])))
-                    .unwrap_or(0)
-            });
-        spread.push(left.remove(pick));
-    }
-    let taken = if min_distance(&spread) > min_distance(&plain) {
-        spread
-    } else {
-        plain
-    };
     let mut accents = [taken[0].0; 6];
-    for (slot, t) in accents.iter_mut().zip(&taken) {
-        *slot = t.0;
+    let mut step = 0.0;
+    for (i, slot) in accents.iter_mut().enumerate() {
+        *slot = match taken.get(i) {
+            Some(t) => t.0,
+            None => {
+                step += 60.0;
+                let h = (strongest.h + step).rem_euclid(360.0);
+                Accent {
+                    lch: Lch { h, ..strongest },
+                    source: None,
+                }
+            }
+        };
     }
     accents
-}
-
-/// Smallest distance between any two projected accents.
-fn min_distance(accents: &[(Accent, Lab)]) -> f32 {
-    accents
-        .iter()
-        .enumerate()
-        .flat_map(|(i, a)| accents[i + 1..].iter().map(|b| a.1.distance(b.1)))
-        .fold(f32::INFINITY, f32::min)
 }
 
 /// Accents for a monochrome image. Default order gives tinted grays spaced
@@ -330,6 +287,46 @@ mod tests {
                 [2, 1, 0]
             ]
         );
+    }
+
+    #[test]
+    fn generated_accents_rotate_in_60_degree_steps() {
+        let cluster = |l: f32, a: f32, b: f32, share: f32| Cluster {
+            centroid: Lab { l, a, b },
+            share,
+        };
+        let sets = [
+            vec![cluster(0.15, 0.0, 0.0, 0.7), cluster(0.6, 0.2, 0.1, 0.3)],
+            vec![
+                cluster(0.15, 0.0, 0.0, 0.6),
+                cluster(0.6, 0.2, 0.1, 0.2),
+                cluster(0.7, -0.1, 0.12, 0.1),
+                cluster(0.5, 0.0, -0.2, 0.1),
+            ],
+            // The removed spread fill put a light-mode accent at a 30° offset
+            // for these clusters.
+            vec![
+                cluster(0.15, 0.0, 0.0, 0.5),
+                cluster(0.609, -0.102, -0.048, 0.17),
+                cluster(0.701, -0.046, 0.089, 0.175),
+                cluster(0.674, 0.11, 0.112, 0.247),
+            ],
+        ];
+        for clusters in sets {
+            for mode in [Mode::Dark, Mode::Light] {
+                let bg = background(clusters[0].centroid, mode);
+                let accents = pick_accents(&clusters, 0, bg, mode);
+                let strongest = accents[0].lch.h;
+                for a in accents.iter().filter(|a| a.source.is_none()) {
+                    let off = (a.lch.h - strongest).rem_euclid(60.0);
+                    assert!(
+                        off.min(60.0 - off) < 1e-3,
+                        "{mode:?}: hue {} from {strongest}",
+                        a.lch.h
+                    );
+                }
+            }
+        }
     }
 
     #[test]
