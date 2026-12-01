@@ -7,10 +7,10 @@ wail has no crate dependencies. PNG and JPEG decoding, color math, JSON output a
 ## Install
 
 ```sh
-cargo install --path .
+cargo install wail
 ```
 
-Rust stable with edition 2024 support is required. Linux is the only supported platform.
+Rust 1.88 or newer is required. Linux is the only supported platform. To build from a checkout instead, run `cargo install --path .`.
 
 ## Usage
 
