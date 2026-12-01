@@ -907,21 +907,41 @@ fn jpeg_progressive_hostile_inputs() {
 
 #[test]
 fn jpeg_progressive_working_memory_is_budgeted() {
-    // 16384 x 16383 4:2:0 fits the pixel limit. At full scale a progressive
-    // frame needs about 1.1 GiB of coefficients and planes, over the budget.
-    // At 1/8 scale it fits.
-    let big = |sof: u8| {
-        tiny_with(|s| {
-            let seg = s.iter_mut().find(|g| g.0 == 0xc0).unwrap();
-            seg.0 = sof;
-            seg.1[1..5].copy_from_slice(&[0x3f, 0xff, 0x40, 0x00]);
-        })
+    // A valid 16384 x 16383 4:2:0 progressive JPEG: one interleaved DC scan
+    // whose only Huffman code is a 1-bit zero difference, so the entropy data
+    // is all zero bytes and every pixel is mid-gray. It fits the pixel limit.
+    // At full scale its coefficients and planes need about 1.1 GiB, over the
+    // budget. At 1/8 scale it fits and must decode.
+    let segs: Vec<(u8, Vec<u8>)> = vec![
+        (0xdb, [0u8].into_iter().chain([1; 64]).collect()),
+        (
+            0xc2,
+            vec![
+                8, 0x3f, 0xff, 0x40, 0x00, 3, 1, 0x22, 0, 2, 0x11, 0, 3, 0x11, 0,
+            ],
+        ),
+        (
+            0xc4,
+            [0x00, 1].into_iter().chain([0; 15]).chain([0x00]).collect(),
+        ),
+        (0xda, vec![3, 1, 0x00, 2, 0x00, 3, 0x00, 0, 0, 0x00]),
+    ];
+    // 1024 x 1024 MCUs of six blocks, one bit each.
+    let mut data = jpeg_assemble(&segs, &vec![0u8; 1024 * 1024 * 6 / 8]);
+    data.extend_from_slice(&[0xff, 0xd9]);
+
+    assert!(matches!(
+        decode_jpeg(&data, 1),
+        Err(Error::Unsupported("image needs too much memory"))
+    ));
+    let img = decode_jpeg(&data, 8).unwrap();
+    assert_eq!((img.width, img.height), (2048, 2048));
+    let gray = Rgb {
+        r: 128,
+        g: 128,
+        b: 128,
     };
-    let over = |r: Result<Image, Error>| {
-        matches!(r, Err(Error::Unsupported("image needs too much memory")))
-    };
-    assert!(over(decode_jpeg(&big(0xc2), 1)));
-    assert!(!over(decode_jpeg(&big(0xc2), 8)));
+    assert!(img.pixels.iter().all(|&p| p == gray));
 }
 
 #[test]
