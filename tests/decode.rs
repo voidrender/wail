@@ -262,6 +262,16 @@ fn png_hostile_inputs_are_errors() {
             assemble(&[ihdr(0, 1, 8, 2, 0), idat(&[0]), iend.clone()]),
         ),
         ("no idat", assemble(&[ihdr(1, 1, 8, 2, 0), iend.clone()])),
+        ("trns splits idat", {
+            let z = zlib_stored(&[0, 1, 2, 3]);
+            assemble(&[
+                ihdr(1, 1, 8, 2, 0),
+                png_chunk(b"IDAT", &z[..4]),
+                png_chunk(b"tRNS", &[0, 1, 0, 2, 0, 3]),
+                png_chunk(b"IDAT", &z[4..]),
+                iend.clone(),
+            ])
+        }),
         ("chunk past eof", {
             let mut v = assemble(&[ihdr(1, 1, 8, 2, 0)]);
             v.extend_from_slice(&[0x7f, 0xff, 0xff, 0xff, b'I', b'D', b'A', b'T', 1, 2]);

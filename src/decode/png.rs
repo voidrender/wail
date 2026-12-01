@@ -418,6 +418,9 @@ pub fn decode_png(data: &[u8]) -> Result<Image, Error> {
             return Err(Error::Corrupt("chunk CRC mismatch"));
         }
         pos = crc_end;
+        if seen_idat && &kind != b"IDAT" {
+            idat_done = true;
+        }
         match &kind {
             b"IHDR" => {
                 if header.is_some() || pos != 8 + 12 + 13 {
@@ -456,11 +459,7 @@ pub fn decode_png(data: &[u8]) -> Result<Image, Error> {
                 seen_iend = true;
                 break;
             }
-            _ => {
-                if seen_idat {
-                    idat_done = true;
-                }
-            }
+            _ => {}
         }
     }
     let h = header.ok_or(Error::Corrupt("missing IHDR"))?;
