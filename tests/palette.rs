@@ -172,12 +172,30 @@ fn min_chroma_kept(mode: Mode) -> f32 {
 }
 
 /// Does the final accent keep enough of its source's chroma? Contrast wins
-/// when the two conflict: if the sRGB gamut cannot hold the floor at the
-/// lightness the contrast minimum needs, the accent must keep the most chroma
-/// the gamut allows there. 0.95 absorbs rounding to 8 bits.
-fn chroma_kept(mode: Mode, src: Lch, fin: Lch) -> bool {
-    let gamut_max = Lch { c: src.c, ..fin }.gamut_map().c;
-    fin.c >= min_chroma_kept(mode) * src.c || fin.c >= 0.95 * gamut_max
+/// when the two conflict, but only when they really do: the exception applies
+/// only if no lightness that meets the accent contrast against `bg` can hold
+/// the floor at the accent's hue. Then the accent must keep the most chroma
+/// the gamut allows at any such lightness. 0.95 absorbs rounding to 8 bits.
+fn chroma_kept(mode: Mode, src: Lch, fin: Lch, bg: Rgb) -> bool {
+    let floor = min_chroma_kept(mode) * src.c;
+    if fin.c >= floor {
+        return true;
+    }
+    // In-gamut chroma at each lightness that meets the contrast minimum.
+    let reachable: Vec<f32> = (0..=400)
+        .map(|i| {
+            Lch {
+                l: i as f32 / 400.0,
+                c: src.c,
+                h: fin.h,
+            }
+            .gamut_map()
+        })
+        .filter(|c| contrast(c.to_rgb(), bg) >= 4.5)
+        .map(|c| c.c)
+        .collect();
+    let best = reachable.iter().copied().fold(0.0, f32::max);
+    best < floor && fin.c >= 0.95 * best
 }
 
 /// Returns one message per accent that breaks the fidelity bounds, and how
@@ -195,7 +213,7 @@ fn fidelity_failures(f: &str, img: &Image) -> (Vec<String>, usize) {
             checked += 1;
             let fin = p.colors[slot + 1].to_lab().to_lch();
             let dh = hue_diff(fin.h, src.h);
-            if dh > 10.0 || !chroma_kept(o.mode, *src, fin) {
+            if dh > 10.0 || !chroma_kept(o.mode, *src, fin, p.colors[0]) {
                 failures.push(format!(
                     "{f} {:?} color{}: src l={:.3} c={:.3} h={:.1}, final {} l={:.3} c={:.3} h={:.1}",
                     o.mode,
@@ -241,6 +259,32 @@ fn pure_blue_on_near_black_keeps_contrast_over_chroma() {
         let p = generate(&img, &MODES[0]);
         check_contrast(&p, false);
     }
+}
+
+#[test]
+fn chroma_exception_needs_a_real_conflict() {
+    let bg = Rgb {
+        r: 0x15,
+        g: 0x15,
+        b: 0x15,
+    };
+    // Pure red meets 4.5:1 on this background with its chroma intact, so an
+    // accent pushed toward white that lost chroma to the gamut must fail.
+    let red = Rgb { r: 255, g: 0, b: 0 }.to_lab().to_lch();
+    let washed = Lch { l: 0.9, ..red }.gamut_map();
+    assert!(washed.c < 0.7 * red.c);
+    assert!(!chroma_kept(Mode::Dark, red, washed, bg));
+    // Pure blue cannot keep 70% at any lightness that meets 4.5:1, so the
+    // most chroma the gamut allows there passes.
+    let blue = Rgb { r: 0, g: 0, b: 255 }.to_lab().to_lch();
+    let fitted = Rgb {
+        r: 0x38,
+        g: 0x72,
+        b: 0xff,
+    }
+    .to_lab()
+    .to_lch();
+    assert!(chroma_kept(Mode::Dark, blue, fitted, bg));
 }
 
 /// Returns how many ANSI accents had enough chroma to be checked.
