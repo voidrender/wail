@@ -241,6 +241,9 @@ fn composite16(c: u32, a: u32) -> u8 {
 struct Palette {
     lut: [Rgb; 256],
     len: usize,
+    /// The `tRNS` color key of a grayscale or truecolor image, as raw
+    /// samples. Pixels that match it are fully transparent.
+    key: Option<[u16; 3]>,
 }
 
 /// Converts one unfiltered scanline into `out`.
@@ -344,7 +347,37 @@ fn expand_row(h: &Header, pal: &Palette, src: &[u8], out: &mut [Rgb]) -> Result<
         }
         _ => return Err(Error::Corrupt("invalid color type and bit depth")),
     }
+    if let Some(key) = pal.key {
+        apply_key(h, key, src, out);
+    }
     Ok(())
+}
+
+/// Sets every pixel whose original samples equal the `tRNS` key to black, the
+/// result of compositing a transparent pixel over black.
+fn apply_key(h: &Header, key: [u16; 3], src: &[u8], out: &mut [Rgb]) {
+    let depth = usize::from(h.depth);
+    let be = |s: &[u8], i: usize| u16::from(s[i]) << 8 | u16::from(s[i + 1]);
+    for (x, o) in out.iter_mut().enumerate() {
+        let hit = match (h.ctype, depth) {
+            (0, 16) => be(src, 2 * x) == key[0],
+            (0, 8) => u16::from(src[x]) == key[0],
+            (0, _) => {
+                let bit = x * depth;
+                let mask = (1u8 << depth) - 1;
+                u16::from((src[bit / 8] >> (8 - depth - bit % 8)) & mask) == key[0]
+            }
+            (2, 16) => [be(src, 6 * x), be(src, 6 * x + 2), be(src, 6 * x + 4)] == key,
+            (2, _) => {
+                let s = &src[3 * x..3 * x + 3];
+                [u16::from(s[0]), u16::from(s[1]), u16::from(s[2])] == key
+            }
+            _ => false,
+        };
+        if hit {
+            *o = BLACK;
+        }
+    }
 }
 
 /// Decodes a PNG into full-size 8-bit RGB, compositing alpha over black.
@@ -441,6 +474,13 @@ pub fn decode_png(data: &[u8]) -> Result<Image, Error> {
     let mut pal = Palette {
         lut: [BLACK; 256],
         len: 0,
+        key: None,
+    };
+    let be = |t: &[u8], i: usize| u16::from(t[i]) << 8 | u16::from(t[i + 1]);
+    pal.key = match (h.ctype, trns) {
+        (0, Some(t)) if t.len() == 2 => Some([be(t, 0); 3]),
+        (2, Some(t)) if t.len() == 6 => Some([be(t, 0), be(t, 2), be(t, 4)]),
+        _ => None,
     };
     if h.ctype == 3 {
         let p = plte.ok_or(Error::Corrupt("missing PLTE"))?;

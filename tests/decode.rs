@@ -158,6 +158,55 @@ fn assemble(chunks: &[Vec<u8>]) -> Vec<u8> {
 }
 
 #[test]
+fn png_trns_key_makes_matching_pixels_transparent() {
+    let idat = |raw: &[u8]| png_chunk(b"IDAT", &zlib_stored(raw));
+    let iend = png_chunk(b"IEND", &[]);
+    let decode = |ihdr: Vec<u8>, key: &[u8], raw: &[u8]| {
+        let data = assemble(&[ihdr, png_chunk(b"tRNS", key), idat(raw), iend.clone()]);
+        decode_png(&data).unwrap().pixels
+    };
+    let gray = |v: u8| Rgb { r: v, g: v, b: v };
+    let black = gray(0);
+
+    // Gray 8: the key 200 hides only the matching sample.
+    assert_eq!(
+        decode(ihdr(2, 1, 8, 0, 0), &[0, 200], &[0, 200, 100]),
+        vec![black, gray(100)]
+    );
+    // Gray 2: samples 3, 1 against key 3 (white before reduction).
+    assert_eq!(
+        decode(ihdr(2, 1, 2, 0, 0), &[0, 3], &[0, 0b1101_0000]),
+        vec![black, gray(85)]
+    );
+    // RGB 8: red is the key, green stays.
+    assert_eq!(
+        decode(
+            ihdr(2, 1, 8, 2, 0),
+            &[0, 255, 0, 0, 0, 0],
+            &[0, 255, 0, 0, 0, 255, 0]
+        ),
+        vec![black, Rgb { r: 0, g: 255, b: 0 }]
+    );
+    // RGB 16: compared at full depth, so a near miss in the low byte stays.
+    let key = [0x12, 0x34, 0, 0, 0, 0];
+    assert_eq!(
+        decode(
+            ihdr(2, 1, 16, 2, 0),
+            &key,
+            &[0, 0x12, 0x34, 0, 0, 0, 0, 0x12, 0x35, 0, 0, 0, 0]
+        ),
+        vec![
+            black,
+            Rgb {
+                r: 0x12,
+                g: 0,
+                b: 0
+            }
+        ]
+    );
+}
+
+#[test]
 fn png_hostile_inputs_are_errors() {
     let idat = |raw: &[u8]| png_chunk(b"IDAT", &zlib_stored(raw));
     let iend = png_chunk(b"IEND", &[]);
