@@ -57,7 +57,7 @@ A normal run writes these files to the output directory:
 - `sequences` holds the OSC escape sequences in pywal's format. A shell can `cat` it at startup to apply the palette.
 - One rendered file for each template in the template directory, under the same filename.
 
-Unless `-s` is given, wail also writes `sequences` to every `/dev/pts/*` device owned by the current user, which recolors open terminals. Failures on individual terminals are ignored. Files are written atomically, so a program reading `colors.json` never sees a partial file.
+Unless `-s` is given, wail also writes `sequences` to every `/dev/pts/*` device owned by the current user, which recolors open terminals. Failures on individual terminals are ignored. Files are written atomically, so a program reading `colors.json` never sees a partial file. Unless `-q` is given, wail then prints the palette to stdout as swatches, the same view `--print` gives.
 
 ## Templates
 
@@ -74,6 +74,8 @@ border     = rgb({color2.rgb})
 literal    = {{braces}}
 ```
 
+wail renders each file in the template directory, following symlinks. Dotfiles, subdirectories and other entries that are not files are skipped without a warning.
+
 A template with an unknown name or modifier is skipped with a warning that names the file and the placeholder. The other templates and `colors.json` are still written, and the exit status stays 0. Method calls such as `{color1.lighten(0.2)}` are not supported.
 
 ## Algorithm
@@ -83,7 +85,7 @@ All color work happens in OKLab and OKLCH.
 1. Decode the image so its longest side is about 256 px. JPEG uses a scaled IDCT, and PNG is box-filtered down.
 2. Cluster the pixels with k-means (k = 16) using a deterministic farthest-point start.
 3. Pick the background from the darkest sizable cluster, with lightness and chroma clamped so it keeps the wallpaper's tint without being colorful. Light mode mirrors this.
-4. Score the remaining clusters by population weighted by chroma, and take the six best that are perceptually distinct. Monochrome wallpapers get evenly spaced grays, or muted ANSI hues with `--ansi`.
+4. Score the remaining clusters by population weighted by chroma, and take the six best that stay perceptually distinct once fitted to the contrast table below. Monochrome wallpapers get evenly spaced grays, or muted ANSI hues with `--ansi`.
 5. Adjust only lightness, by binary search, until each foreground slot meets its WCAG 2 contrast ratio against the background. Colors that fall outside sRGB lose chroma at constant hue.
 
 | Slots | Minimum contrast |
@@ -92,8 +94,26 @@ All color work happens in OKLab and OKLCH.
 | `color9` to `color14` | 6:1, lighter than their normal pair in dark mode and darker in light mode |
 | `color7`, `foreground`, `cursor` | 10:1 |
 | `color8` | between 3:1 and 4.5:1, so it stays visibly dim |
+| `color15` | at least `color7`'s ratio |
 
 Output is deterministic. The same image and flags give the same palette on the same build and CPU architecture. The full design is in `docs/superpowers/specs/2026-11-30-wail-design.md`.
+
+## Library use
+
+The crate exposes the steps the binary runs:
+
+```rust
+use std::path::Path;
+use wail::{Options, decode_file, generate};
+
+let path = Path::new("forest.jpg");
+let image = decode_file(path, 256)?;
+let palette = generate(&image, &Options::default());
+println!("{}", palette.colors[1].hex());
+let json = palette.to_json(path);
+```
+
+`decode_file` shrinks the image so its longest side is about the given size. The binary uses 256. `Options` picks light mode and `--ansi` ordering through its `mode` and `order` fields. `to_json` returns the `colors.json` text with the path written as given, while the binary passes an absolute path. `colors_file`, `sequences` and `render_template` produce the other outputs.
 
 ## Compared with pywal
 
