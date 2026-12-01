@@ -284,6 +284,16 @@ fn downscale_keeps_at_least_max_dim() {
     );
 }
 
+#[test]
+fn downscale_returns_mismatched_image_unchanged() {
+    let short = Image {
+        width: 1000,
+        height: 1000,
+        pixels: vec![Rgb { r: 1, g: 2, b: 3 }; 10],
+    };
+    assert_eq!(short.downscale(256), short);
+}
+
 /// Timing probe for a large PNG. Run with
 /// `WAIL_BENCH_PNG=/path/to.png cargo test --release --test decode -- --ignored --nocapture`.
 #[test]

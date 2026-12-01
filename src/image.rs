@@ -14,12 +14,14 @@ impl Image {
     /// The longest side of the result stays at least `max_dim` unless the
     /// source was already smaller. Each output pixel averages a full block, and
     /// leftover edge rows and columns are dropped. The factor never exceeds the
-    /// shorter side, so the result is never empty.
+    /// shorter side, so the result is never empty. An image with fewer
+    /// pixels than its size implies comes back unchanged.
     pub fn downscale(&self, max_dim: u32) -> Image {
         let longest = self.width.max(self.height);
         let shortest = self.width.min(self.height);
         let f = (longest / max_dim.max(1)).clamp(1, shortest.max(1));
-        if f == 1 {
+        let expected = u64::from(self.width) * u64::from(self.height);
+        if f == 1 || (self.pixels.len() as u64) < expected {
             return self.clone();
         }
         let (w, h) = (self.width / f, self.height / f);
