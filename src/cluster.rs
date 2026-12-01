@@ -10,9 +10,9 @@ pub(crate) struct Cluster {
 /// `(r >> 3, g >> 3, b >> 3)`. Each entry is the count-weighted mean OKLab of
 /// the pixels in its bin, with the pixel count as weight. At most 32768
 /// entries, however large the image.
-pub(crate) fn histogram(image: &Image) -> Vec<(Lab, u32)> {
+pub(crate) fn histogram(image: &Image) -> Vec<(Lab, u64)> {
     const BINS: usize = 1 << 15;
-    let mut counts = vec![0u32; BINS];
+    let mut counts = vec![0u64; BINS];
     let mut sums = vec![[0.0f64; 3]; BINS];
     for p in &image.pixels {
         let bin = usize::from(p.r >> 3) << 10 | usize::from(p.g >> 3) << 5 | usize::from(p.b >> 3);
@@ -28,7 +28,7 @@ pub(crate) fn histogram(image: &Image) -> Vec<(Lab, u32)> {
         .zip(&sums)
         .filter(|&(&n, _)| n > 0)
         .map(|(&n, s)| {
-            let n_f = f64::from(n);
+            let n_f = n as f64;
             let lab = Lab {
                 l: (s[0] / n_f) as f32,
                 a: (s[1] / n_f) as f32,
@@ -70,7 +70,7 @@ fn dist2(a: Lab, b: Lab) -> f32 {
 
 /// Weighted k-means with farthest-point seeding. Returns at most `k`
 /// clusters, largest share first (ties by lower `l`).
-pub(crate) fn kmeans(samples: &[(Lab, u32)], k: usize) -> Vec<Cluster> {
+pub(crate) fn kmeans(samples: &[(Lab, u64)], k: usize) -> Vec<Cluster> {
     let k = k.min(samples.len());
     if k == 0 {
         return Vec::new();
@@ -149,7 +149,7 @@ pub(crate) fn kmeans(samples: &[(Lab, u32)], k: usize) -> Vec<Cluster> {
         }
         let mut sums = vec![[0.0f64; 4]; kc];
         for (&a, s) in assign.iter().zip(samples) {
-            let w = f64::from(s.1);
+            let w = s.1 as f64;
             let acc = &mut sums[a as usize];
             acc[0] += w * f64::from(s.0.l);
             acc[1] += w * f64::from(s.0.a);
@@ -181,7 +181,7 @@ pub(crate) fn kmeans(samples: &[(Lab, u32)], k: usize) -> Vec<Cluster> {
 
     let mut weights = vec![0u64; centers.len()];
     for (&a, s) in assign.iter().zip(samples) {
-        weights[a as usize] += u64::from(s.1);
+        weights[a as usize] += s.1;
     }
     let total = weights.iter().sum::<u64>() as f64;
     let mut clusters: Vec<Cluster> = centers
