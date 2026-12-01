@@ -3,14 +3,14 @@
 
 use super::select::{Accent, rotate_toward};
 use super::{
-    ACCENT_CONTRAST, ACCENT_MAX_L_DARK, ACCENT_MIN_FINAL_DIST, ACCENT_MIN_L_LIGHT, ANSI_ANCHORS,
-    ANSI_MAX_DRIFT, ANSI_MIN_C, BRIGHT_C_SCALE, BRIGHT_CONTRAST, BRIGHT_L_STEP, BRIGHT_MAX_L_DARK,
-    BRIGHT_MIN_L_LIGHT, C15_L_STEP, DIM_CONTRAST_MAX, DIM_CONTRAST_MIN, FG_L_DARK, FG_L_LIGHT,
-    FG_MAX_C, FIDELITY_MIN_C_DARK, FIDELITY_MIN_C_LIGHT, Mode, NUDGE_L, Options, SEARCH_STEPS,
-    SEPARATE_HUE_STEP, SEPARATE_MAX_HUE_SHIFT, SEPARATE_MAX_L_STEPS, SEPARATE_MIN_CHROMA_KEEP,
-    SlotOrder, TEXT_CONTRAST,
+    ACCENT_CONTRAST, ACCENT_MAX_L_DARK, ACCENT_MIN_FINAL_DIST, ACCENT_MIN_L_LIGHT,
+    ACCENT_SEPARATION, ANSI_ANCHORS, ANSI_MAX_DRIFT, ANSI_MIN_C, BRIGHT_C_SCALE, BRIGHT_CONTRAST,
+    BRIGHT_L_STEP, BRIGHT_MAX_L_DARK, BRIGHT_MIN_L_LIGHT, C15_L_STEP, DIM_CONTRAST_MAX,
+    DIM_CONTRAST_MIN, FG_L_DARK, FG_L_LIGHT, FG_MAX_C, FIDELITY_MIN_C_DARK, FIDELITY_MIN_C_LIGHT,
+    Mode, NUDGE_L, Options, SEARCH_STEPS, SEPARATE_HUE_STEP, SEPARATE_MAX_HUE_SHIFT,
+    SEPARATE_MAX_L_STEPS, SEPARATE_MIN_CHROMA_KEEP, SlotOrder, TEXT_CONTRAST,
 };
-use crate::{Lch, Rgb, contrast, hue_diff};
+use crate::{Lab, Lch, Rgb, contrast, hue_diff};
 
 fn away(mode: Mode) -> f32 {
     match mode {
@@ -95,6 +95,12 @@ fn fit_accent(mut lch: Lch, bg: Rgb, mode: Mode, anchor: Option<f32>) -> Lch {
     keep_headroom(fitted, bg, mode)
 }
 
+/// The final color an accent becomes once fitted against `bg`, ignoring
+/// `--ansi` anchors and separation. Accent selection compares these.
+pub(super) fn project_accent(lch: Lch, bg: Rgb, mode: Mode) -> Lab {
+    fit_accent(lch, bg, mode, None).to_rgb().to_lab()
+}
+
 /// Is the rounded color inside the accent lightness limits, leaving room
 /// for a visibly different bright pair?
 fn has_headroom(rgb: Rgb, mode: Mode) -> bool {
@@ -131,9 +137,10 @@ fn keep_headroom(c: Lch, bg: Rgb, mode: Mode) -> Lch {
     out
 }
 
-/// Moves accents that land within [`ACCENT_MIN_FINAL_DIST`] of an earlier
-/// one. It tries lightness offsets inside the contrast window first, then
-/// small hue shifts. A candidate must keep the accent contrast, headroom for
+/// Moves accents that land within [`ACCENT_SEPARATION`] of an earlier one,
+/// or within [`ACCENT_MIN_FINAL_DIST`] when no candidate reaches that. It
+/// tries lightness offsets inside the contrast window first, then small hue
+/// shifts. A candidate must keep the accent contrast, headroom for
 /// its bright pair, most of its chroma (and the fidelity share of its source
 /// cluster's), and (in `--ansi` order) its anchor.
 /// Hue never moves more than [`SEPARATE_MAX_HUE_SHIFT`], well inside the
@@ -146,55 +153,81 @@ fn separate(
     mode: Mode,
 ) {
     for i in 1..6 {
-        let clashes = |c: Rgb, accents: &[Lch; 6]| {
-            let lab = c.to_lab();
-            accents[..i]
-                .iter()
-                .any(|o| o.to_rgb().to_lab().distance(lab) < ACCENT_MIN_FINAL_DIST)
-        };
-        if !clashes(accents[i].to_rgb(), accents) {
-            continue;
+        for min_dist in [ACCENT_SEPARATION, ACCENT_MIN_FINAL_DIST] {
+            if separate_one(i, min_dist, accents, sources, anchors, bg, mode) {
+                break;
+            }
+            debug_assert!(
+                min_dist > ACCENT_MIN_FINAL_DIST,
+                "accent {i} could not be separated from {:?}",
+                accents[i]
+            );
         }
-        let a = accents[i].gamut_map();
-        // Chroma must stay near the fitted accent's and, for a cluster
-        // accent, above the fidelity share of its source (ruling R14).
-        let fidelity = match mode {
-            Mode::Dark => FIDELITY_MIN_C_DARK,
-            Mode::Light => FIDELITY_MIN_C_LIGHT,
+    }
+}
+
+/// Moves accent `i` at least `min_dist` from every earlier accent, if it is
+/// closer. Returns false when no valid candidate is far enough.
+fn separate_one(
+    i: usize,
+    min_dist: f32,
+    accents: &mut [Lch; 6],
+    sources: &[Option<Lch>; 6],
+    anchors: &[Option<f32>; 6],
+    bg: Rgb,
+    mode: Mode,
+) -> bool {
+    let clashes = |c: Rgb, accents: &[Lch; 6]| {
+        let lab = c.to_lab();
+        accents[..i]
+            .iter()
+            .any(|o| o.to_rgb().to_lab().distance(lab) < min_dist)
+    };
+    if !clashes(accents[i].to_rgb(), accents) {
+        return true;
+    }
+    let a = accents[i].gamut_map();
+    // Chroma must stay near the fitted accent's and, for a cluster
+    // accent, above the fidelity share of its source (ruling R14).
+    let fidelity = match mode {
+        Mode::Dark => FIDELITY_MIN_C_DARK,
+        Mode::Light => FIDELITY_MIN_C_LIGHT,
+    };
+    let min_c = sources[i]
+        .map_or(0.0, |src| fidelity * src.c)
+        .max(SEPARATE_MIN_CHROMA_KEEP * a.c);
+    let valid = |cand: Lch| {
+        let rgb = cand.to_rgb();
+        let got = rgb.to_lab().to_lch();
+        let anchored = match anchors[i] {
+            Some(h) => got.c < ANSI_MIN_C || hue_diff(got.h, h) <= ANSI_MAX_DRIFT,
+            None => true,
         };
-        let min_c = sources[i]
-            .map_or(0.0, |src| fidelity * src.c)
-            .max(SEPARATE_MIN_CHROMA_KEEP * a.c);
-        let valid = |cand: Lch| {
-            let rgb = cand.to_rgb();
-            let got = rgb.to_lab().to_lch();
-            let anchored = match anchors[i] {
-                Some(h) => got.c < ANSI_MIN_C || hue_diff(got.h, h) <= ANSI_MAX_DRIFT,
-                None => true,
-            };
-            contrast(rgb, bg) >= ACCENT_CONTRAST
-                && has_headroom(rgb, mode)
-                && cand.gamut_map().c >= min_c
-                && anchored
-                && !clashes(rgb, accents)
-        };
-        let hue_steps = (SEPARATE_MAX_HUE_SHIFT / SEPARATE_HUE_STEP) as i32;
-        let found = (0..=2 * hue_steps)
-            .map(|k| signed_step(k) as f32 * SEPARATE_HUE_STEP)
-            .flat_map(|dh| {
-                (0..=2 * SEPARATE_MAX_L_STEPS).map(move |k| (dh, signed_step(k) as f32 * NUDGE_L))
-            })
-            .map(|(dh, dl)| Lch {
-                l: a.l + dl,
-                c: a.c,
-                h: (a.h + dh).rem_euclid(360.0),
-            })
-            .filter(|c| (0.0..=1.0).contains(&c.l))
-            .find(|&c| valid(c));
-        match found {
-            Some(c) => accents[i] = c,
-            None => debug_assert!(false, "accent {i} could not be separated from {a:?}"),
+        contrast(rgb, bg) >= ACCENT_CONTRAST
+            && has_headroom(rgb, mode)
+            && cand.gamut_map().c >= min_c
+            && anchored
+            && !clashes(rgb, accents)
+    };
+    let hue_steps = (SEPARATE_MAX_HUE_SHIFT / SEPARATE_HUE_STEP) as i32;
+    let found = (0..=2 * hue_steps)
+        .map(|k| signed_step(k) as f32 * SEPARATE_HUE_STEP)
+        .flat_map(|dh| {
+            (0..=2 * SEPARATE_MAX_L_STEPS).map(move |k| (dh, signed_step(k) as f32 * NUDGE_L))
+        })
+        .map(|(dh, dl)| Lch {
+            l: a.l + dl,
+            c: a.c,
+            h: (a.h + dh).rem_euclid(360.0),
+        })
+        .filter(|c| (0.0..=1.0).contains(&c.l))
+        .find(|&c| valid(c));
+    match found {
+        Some(c) => {
+            accents[i] = c;
+            true
         }
+        None => false,
     }
 }
 

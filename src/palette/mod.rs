@@ -19,8 +19,8 @@ pub(crate) const BG_MAX_L_DARK: f32 = 0.20;
 pub(crate) const BG_MIN_L_LIGHT: f32 = 0.95;
 /// Background chroma ceiling, so it keeps a tint without being colorful.
 pub(crate) const BG_MAX_C: f32 = 0.04;
-/// Minimum OKLab distance between accents picked from clusters, so two
-/// slots don't spend themselves on near-identical colors.
+/// Minimum OKLab distance between picked accents, measured after contrast
+/// fitting, so two slots don't spend themselves on near-identical colors.
 pub(crate) const ACCENT_MIN_DIST: f32 = 0.08;
 /// Mean chroma below which an image is monochrome and keeps gray accents
 /// instead of inventing colors.
@@ -76,8 +76,12 @@ pub(crate) const ACCENT_MAX_L_DARK: f32 = BRIGHT_MAX_L_DARK - BRIGHT_L_STEP;
 /// Chroma scale of a bright accent, so it reads as more vivid, not only
 /// lighter.
 pub(crate) const BRIGHT_C_SCALE: f32 = 1.1;
-/// Minimum OKLab distance between final accents, since contrast fitting can
-/// pull two accents onto the same color.
+/// OKLab distance that separation keeps between final accents when it can,
+/// so slots stay visibly different after contrast fitting.
+pub(crate) const ACCENT_SEPARATION: f32 = 0.05;
+/// Minimum OKLab distance between final accents, the fallback when
+/// [`ACCENT_SEPARATION`] can't be reached, since contrast fitting can pull
+/// two accents onto the same color.
 pub(crate) const ACCENT_MIN_FINAL_DIST: f32 = 0.02;
 
 /// Binary search steps, enough to resolve lightness well below one 8-bit step.
@@ -177,7 +181,7 @@ pub fn generate_debug(image: &Image, options: &Options) -> (Palette, [Option<Lch
         let tint = select::mono_tint(&clusters);
         (select::mono_accents(tint, bg, options), tint)
     } else {
-        let picked = select::pick_accents(&clusters, bg_idx);
+        let picked = select::pick_accents(&clusters, bg_idx, bg, mode);
         let tint = picked[0].lch;
         let ordered = match options.order {
             SlotOrder::Wallpaper => picked,

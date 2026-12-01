@@ -1,6 +1,6 @@
 //! Background, accent and slot-order selection.
 
-use super::contrast::fit_contrast;
+use super::contrast::{fit_contrast, project_accent};
 use super::{
     ACCENT_CONTRAST, ACCENT_MIN_DIST, ANSI_ANCHORS, ANSI_MONO_C, ANSI_ROTATE_TO, BG_MAX_C,
     BG_MAX_L_DARK, BG_MIN_L_LIGHT, BG_MIN_SHARE, FG_MAX_C, MONO_CHROMA, MONO_L_STEP, MONO_NUDGE_L,
@@ -110,11 +110,21 @@ pub(super) fn background(src: Lab, mode: Mode) -> Rgb {
 }
 
 /// The six highest-scoring clusters, skipping any within [`ACCENT_MIN_DIST`]
-/// of one already taken. The background's cluster competes only when its
-/// chroma is at least [`BG_MAX_C`] (ruling R13), because the clamp strips its
-/// color from the background. Missing accents are made by rotating the
-/// strongest accent's hue in 60° steps.
-pub(super) fn pick_accents(clusters: &[Cluster], bg_idx: usize) -> [Accent; 6] {
+/// of one already taken. Distance is measured on each cluster's projected
+/// accent, the color it becomes after contrast fitting against `bg`, because
+/// fitting lifts every dark cluster (or darkens every light one) to the same
+/// lightness and would merge clusters that differed mainly in lightness.
+/// The background's cluster competes only when its chroma is at least
+/// [`BG_MAX_C`] (ruling R13), because the clamp strips its color from the
+/// background. Missing accents are made by rotating the strongest accent's
+/// hue, either in plain 60° steps or spread around the accents already
+/// taken, whichever keeps the six further apart.
+pub(super) fn pick_accents(
+    clusters: &[Cluster],
+    bg_idx: usize,
+    bg: Rgb,
+    mode: Mode,
+) -> [Accent; 6] {
     let mut candidates: Vec<&Cluster> = clusters
         .iter()
         .enumerate()
@@ -128,43 +138,80 @@ pub(super) fn pick_accents(clusters: &[Cluster], bg_idx: usize) -> [Accent; 6] {
     let score = |c: &Cluster| c.share * (c.centroid.to_lch().c + 0.01);
     candidates.sort_by(|x, y| score(y).total_cmp(&score(x)));
 
-    let mut taken: Vec<Lab> = Vec::with_capacity(6);
+    // Each taken accent with its projected color.
+    let mut taken: Vec<(Accent, Lab)> = Vec::with_capacity(6);
     for c in candidates {
         if taken.len() == 6 {
             break;
         }
-        if taken
-            .iter()
-            .all(|t| t.distance(c.centroid) >= ACCENT_MIN_DIST)
-        {
-            taken.push(c.centroid);
+        let lch = c.centroid.to_lch();
+        let p = project_accent(lch, bg, mode);
+        if taken.iter().all(|t| t.1.distance(p) >= ACCENT_MIN_DIST) {
+            let source = Some(lch);
+            taken.push((Accent { lch, source }, p));
         }
     }
 
-    let strongest = taken[0].to_lch();
-    let mut accents = [Accent {
-        lch: strongest,
-        source: Some(strongest),
-    }; 6];
-    for (i, slot) in accents.iter_mut().enumerate() {
-        *slot = match taken.get(i) {
-            Some(lab) => Accent {
-                lch: lab.to_lch(),
-                source: Some(lab.to_lch()),
-            },
-            None => {
-                let k = (i - taken.len() + 1) as f32;
-                Accent {
-                    lch: Lch {
-                        h: (strongest.h + 60.0 * k) % 360.0,
-                        ..strongest
-                    },
-                    source: None,
-                }
-            }
+    // Missing accents rotate the strongest one's hue: even 60° steps, then
+    // the 30° offsets between them.
+    let strongest = taken[0].0.lch;
+    let rotations: Vec<(Accent, Lab)> = [
+        60.0, 120.0, 180.0, 240.0, 300.0, 30.0, 90.0, 150.0, 210.0, 270.0, 330.0,
+    ]
+    .map(|deg: f32| {
+        let lch = Lch {
+            h: (strongest.h + deg).rem_euclid(360.0),
+            ..strongest
         };
+        (Accent { lch, source: None }, project_accent(lch, bg, mode))
+    })
+    .into();
+    // The spec's plain rotation takes the 60° steps in order. The spread
+    // fill takes the first rotation far enough from every accent so far,
+    // or failing that the one furthest from them. Whichever leaves the
+    // accents further apart wins, so a low-chroma wallpaper keeps its
+    // evenly spaced rotation.
+    let mut plain = taken.clone();
+    plain.extend(rotations.iter().take(6 - taken.len()));
+    let mut spread = taken;
+    let mut left = rotations;
+    while spread.len() < 6 {
+        let gap = |r: &(Accent, Lab)| {
+            spread
+                .iter()
+                .map(|t| t.1.distance(r.1))
+                .fold(f32::INFINITY, f32::min)
+        };
+        let pick = left
+            .iter()
+            .position(|r| gap(r) >= ACCENT_MIN_DIST)
+            .unwrap_or_else(|| {
+                (0..left.len())
+                    .rev()
+                    .max_by(|&i, &j| gap(&left[i]).total_cmp(&gap(&left[j])))
+                    .unwrap_or(0)
+            });
+        spread.push(left.remove(pick));
+    }
+    let taken = if min_distance(&spread) > min_distance(&plain) {
+        spread
+    } else {
+        plain
+    };
+    let mut accents = [taken[0].0; 6];
+    for (slot, t) in accents.iter_mut().zip(&taken) {
+        *slot = t.0;
     }
     accents
+}
+
+/// Smallest distance between any two projected accents.
+fn min_distance(accents: &[(Accent, Lab)]) -> f32 {
+    accents
+        .iter()
+        .enumerate()
+        .flat_map(|(i, a)| accents[i + 1..].iter().map(|b| a.1.distance(b.1)))
+        .fold(f32::INFINITY, f32::min)
 }
 
 /// Accents for a monochrome image. Default order gives tinted grays spaced

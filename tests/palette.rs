@@ -129,6 +129,38 @@ fn accents_are_distinct() {
     }
 }
 
+/// Contrast fitting pulls dark clusters up (and light clusters down) to the
+/// same lightness, so accents that were distinct in the wallpaper can land on
+/// near-identical colors. Every pair of final accents stays at least 0.05
+/// apart in OKLab on every fixture and mode, including the monochrome gray
+/// ladders (0.06 apart in lightness) and the muted `--ansi` hues.
+#[test]
+fn accents_stay_apart_after_fitting() {
+    let mut failures = Vec::new();
+    for f in FIXTURES {
+        let img = load(f);
+        for o in MODES {
+            let p = generate(&img, &o);
+            let a = &p.colors[1..7];
+            for i in 0..6 {
+                for j in i + 1..6 {
+                    let d = a[i].to_lab().distance(a[j].to_lab());
+                    if d < 0.05 {
+                        failures.push(format!(
+                            "{f} {o:?}: color{} {} and color{} {} are {d:.3} apart",
+                            i + 1,
+                            a[i].hex(),
+                            j + 1,
+                            a[j].hex()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// Ruling R14: contrast minimums are hard, so fidelity allows more chroma
 /// loss in light mode, where light saturated hues must darken to reach 4.5:1
 /// on a near-white background. The hue bound is the same in both modes.
