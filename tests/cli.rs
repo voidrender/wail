@@ -315,6 +315,26 @@ fn empty_xdg_cache_home_falls_back_to_home() {
 }
 
 #[test]
+fn relative_xdg_dirs_fall_back_to_home() {
+    let env = Env::new("xdg-relative");
+    let t = env.root.join(".config/wal/templates");
+    fs::create_dir_all(&t).unwrap();
+    fs::write(t.join("t.conf"), "{color1}").unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_wail"))
+        .env("HOME", &env.root)
+        .env("XDG_CACHE_HOME", "cache")
+        .env("XDG_CONFIG_HOME", "config")
+        .current_dir(&env.root)
+        .args(["-i", &fixture("pal-plasma.png"), "-q", "-s"])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(env.root.join(".cache/wal/colors.json").is_file());
+    assert!(env.root.join(".cache/wal/t.conf").is_file());
+    assert!(!env.root.join("cache").exists());
+}
+
+#[test]
 fn closed_stdout_does_not_panic() {
     let env = Env::new("closed-stdout");
     let mut child = Command::new(env!("CARGO_BIN_EXE_wail"))

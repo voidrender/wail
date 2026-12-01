@@ -68,11 +68,12 @@ pub fn run(a: &Args) -> Result<(), String> {
     template_result
 }
 
-/// `$<xdg>` if set and non-empty, else `$HOME/<fallback>`.
+/// `$<xdg>` if it is an absolute path, else `$HOME/<fallback>`. The XDG
+/// base directory spec says to ignore relative values.
 fn env_dir(xdg: &str, fallback: &str) -> Result<PathBuf, String> {
     let get = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
-    if let Some(d) = get(xdg) {
-        return Ok(d.into());
+    if let Some(d) = get(xdg).map(PathBuf::from).filter(|d| d.is_absolute()) {
+        return Ok(d);
     }
     get("HOME")
         .map(|h| PathBuf::from(h).join(fallback))
