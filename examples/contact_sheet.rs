@@ -16,10 +16,12 @@ fn escape(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-/// Percent-encodes a path for use in a `file://` URL.
+/// Percent-encodes a path's raw bytes for use in a `file://` URL, so two
+/// names that differ only in bytes that are not UTF-8 get different URLs.
 fn file_url(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
     let mut url = String::from("file://");
-    for b in path.to_string_lossy().bytes() {
+    for &b in path.as_os_str().as_bytes() {
         if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
             url.push(b as char);
         } else {
