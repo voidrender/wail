@@ -92,8 +92,10 @@ impl Header {
         self.channels() * usize::from(self.depth)
     }
 
+    /// Computed in `u64` so a wide image cannot overflow a 32-bit `usize`.
+    /// `raw_size` has already bounded the result, so the narrowing is exact.
     fn row_bytes(&self, pixels: usize) -> usize {
-        (pixels * self.bits_per_pixel()).div_ceil(8)
+        (pixels as u64 * self.bits_per_pixel() as u64).div_ceil(8) as usize
     }
 }
 
