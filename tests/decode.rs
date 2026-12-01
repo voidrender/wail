@@ -87,6 +87,7 @@ fn png_matches_reference() {
         let img = decode_png(&data).unwrap_or_else(|e| panic!("{name}: {e}"));
         let (w, h, want) = load_ppm(&fixture(&format!("{name}.ppm")));
         assert_eq!((img.width, img.height), (w, h), "{name} size");
+        assert_eq!(img.pixels.len(), want.len(), "{name} pixel count");
         for (i, (g, e)) in img.pixels.iter().zip(&want).enumerate() {
             assert_eq!(g, e, "{name} pixel {i}");
         }
