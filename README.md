@@ -145,6 +145,17 @@ cargo run --release --example contact_sheet -- ~/Pictures/wallpapers > sheet.htm
 
 `WAIL_CORPUS` points the palette property tests at your own folder of PNG and JPEG files. Without it those tests skip. The contact sheet shows each image beside its dark and light palettes for a visual check.
 
+### Releasing
+
+Bump `version` in `Cargo.toml`, merge to `main`, then push a matching tag:
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+The release workflow runs CI, checks that the tag matches `Cargo.toml`, and publishes to crates.io through trusted publishing.
+
 ## License
 
 MIT. See `LICENSE`.
