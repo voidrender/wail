@@ -174,6 +174,25 @@ fn png_trns_key_makes_matching_pixels_transparent() {
         decode(ihdr(2, 1, 8, 0, 0), &[0, 200], &[0, 200, 100]),
         vec![black, gray(100)]
     );
+    // Gray 1: key 0 hides the black sample, white stays.
+    assert_eq!(
+        decode(ihdr(2, 1, 1, 0, 0), &[0, 0], &[0, 0b1000_0000]),
+        vec![gray(255), black]
+    );
+    // Gray 4: samples 15, 5 against key 15.
+    assert_eq!(
+        decode(ihdr(2, 1, 4, 0, 0), &[0, 15], &[0, 0xf5]),
+        vec![black, gray(85)]
+    );
+    // Gray 16: compared at full depth, so a near miss in the low byte stays.
+    assert_eq!(
+        decode(
+            ihdr(2, 1, 16, 0, 0),
+            &[0x12, 0x34],
+            &[0, 0x12, 0x34, 0x12, 0x35]
+        ),
+        vec![black, gray(18)]
+    );
     // Gray 2: samples 3, 1 against key 3 (white before reduction).
     assert_eq!(
         decode(ihdr(2, 1, 2, 0, 0), &[0, 3], &[0, 0b1101_0000]),
