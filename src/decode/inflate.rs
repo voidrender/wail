@@ -227,9 +227,46 @@ pub(crate) fn zlib_decompress(data: &[u8], max_len: usize) -> Result<Vec<u8>, Er
             _ => return Err(Error::Corrupt("invalid deflate block type")),
         }
         if last {
+            let at = 2 + br.align();
+            let trailer = data
+                .get(at..at + 4)
+                .ok_or(Error::Corrupt("missing zlib checksum"))?;
+            if u32::from_be_bytes([trailer[0], trailer[1], trailer[2], trailer[3]]) != adler32(&out)
+            {
+                return Err(Error::Corrupt("zlib checksum mismatch"));
+            }
             return Ok(out);
         }
     }
+}
+
+/// Adler-32 (RFC 1950). The sums are reduced every 5552 bytes, the most that
+/// cannot overflow a `u32`. Each 16-byte block adds its bytes to `b` with
+/// weights 16 down to 1 in one step, which breaks the byte-to-byte
+/// dependency and lets the compiler vectorize the loop.
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for chunk in data.chunks(5552) {
+        const WEIGHTS: [u32; 16] = [16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
+        let mut blocks = chunk.chunks_exact(16);
+        for block in &mut blocks {
+            let block: &[u8; 16] = block.try_into().unwrap_or(&[0; 16]);
+            let (mut sum, mut weighted) = (0u32, 0u32);
+            for i in 0..16 {
+                sum += u32::from(block[i]);
+                weighted += WEIGHTS[i] * u32::from(block[i]);
+            }
+            b += 16 * a + weighted;
+            a += sum;
+        }
+        for &v in blocks.remainder() {
+            a += u32::from(v);
+            b += a;
+        }
+        a %= 65521;
+        b %= 65521;
+    }
+    b << 16 | a
 }
 
 fn stored(br: &mut Bits, out: &mut Vec<u8>, max_len: usize) -> Result<(), Error> {
@@ -406,6 +443,43 @@ mod tests {
             let z = std::fs::read(format!("tests/fixtures/zlib-{f}.bin")).unwrap();
             assert!(zlib_decompress(&z, want.len() - 1).is_err(), "{f}");
         }
+    }
+
+    #[test]
+    fn bad_checksum_errors() {
+        let want = std::fs::read("tests/fixtures/zlib-payload.raw").unwrap();
+        for f in ["stored", "fixed", "dynamic"] {
+            let z = std::fs::read(format!("tests/fixtures/zlib-{f}.bin")).unwrap();
+            let mut bad = z.clone();
+            *bad.last_mut().unwrap() ^= 1;
+            assert!(matches!(
+                zlib_decompress(&bad, want.len()),
+                Err(Error::Corrupt("zlib checksum mismatch"))
+            ));
+            assert!(matches!(
+                zlib_decompress(&z[..z.len() - 1], want.len()),
+                Err(Error::Corrupt("missing zlib checksum"))
+            ));
+        }
+    }
+
+    #[test]
+    fn adler32_matches_rfc_example() {
+        assert_eq!(adler32(b"Wikipedia"), 0x11e6_0398);
+        let mut seed = 7u32;
+        let mut data: Vec<u8> = (0..100_003)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 24) as u8
+            })
+            .collect();
+        data[..20_000].fill(0xff);
+        let (mut a, mut b) = (1u64, 0u64);
+        for &v in &data {
+            a = (a + u64::from(v)) % 65521;
+            b = (b + a) % 65521;
+        }
+        assert_eq!(adler32(&data), (b << 16 | a) as u32);
     }
 
     #[test]
