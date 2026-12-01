@@ -73,13 +73,14 @@ fn main() {
         eprintln!("{}: {e}", Path::new(&arg).display());
         std::process::exit(1);
     });
-    let mut paths: Vec<PathBuf> = match std::fs::read_dir(&dir) {
-        Ok(rd) => rd.filter_map(|e| e.ok().map(|e| e.path())).collect(),
-        Err(e) => {
-            eprintln!("{}: {e}", dir.display());
-            std::process::exit(1);
-        }
-    };
+    let entries = std::fs::read_dir(&dir).and_then(|rd| {
+        rd.map(|e| e.map(|e| e.path()))
+            .collect::<std::io::Result<Vec<PathBuf>>>()
+    });
+    let mut paths = entries.unwrap_or_else(|e| {
+        eprintln!("{}: {e}", dir.display());
+        std::process::exit(1);
+    });
     paths.retain(|p| {
         p.extension()
             .and_then(|e| e.to_str())
