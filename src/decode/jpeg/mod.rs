@@ -18,6 +18,19 @@ use huffman::{BitReader, HuffTable};
 /// Largest full-resolution image accepted, in pixels, at any scale.
 const MAX_PIXELS: u64 = 1 << 28;
 
+/// Largest combined size of the coefficient buffers and sample planes, in
+/// bytes. A progressive frame keeps every coefficient until the last scan.
+const MAX_WORK: u64 = MAX_RAW;
+
+/// A zeroed buffer of `len` elements, or an error when allocation fails.
+fn zeroed<T: Copy + Default>(len: usize) -> Result<Vec<T>, Error> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(len)
+        .map_err(|_| Error::Unsupported("image needs too much memory"))?;
+    v.resize(len, T::default());
+    Ok(v)
+}
+
 /// Zigzag index to natural (row-major) index, padded like libjpeg so a
 /// corrupt run length lands on the last coefficient instead of overflowing.
 const ZIGZAG: [u8; 80] = [
@@ -225,6 +238,7 @@ impl Frame {
         let mcus_y = hu.div_ceil(8 * vmax);
         let min_ss = 8 / scale;
         let mut comps = Vec::with_capacity(n);
+        let mut work = 0u64;
         for (id, hs, vs, tq) in specs {
             // libjpeg-turbo's jdmaster.c picks a larger IDCT for subsampled
             // components so they need less upsampling.
@@ -241,11 +255,19 @@ impl Frame {
             }
             let stride = mcus_x * hs * ss;
             let (blocks_w, coef_len) = (mcus_x * hs, if ss == 1 { 1 } else { 64 });
-            let coefs = if progressive {
-                vec![0; blocks_w * mcus_y * vs * coef_len]
+            let coef_count = if progressive {
+                blocks_w * mcus_y * vs * coef_len
             } else {
-                Vec::new()
+                0
             };
+            let plane_len = stride * mcus_y * vs * ss;
+            // Every buffer so far plus this component's must fit the budget
+            // before anything for this component is allocated.
+            work += 2 * coef_count as u64 + plane_len as u64;
+            if work > MAX_WORK {
+                return Err(Error::Unsupported("image needs too much memory"));
+            }
+            let coefs = zeroed(coef_count)?;
             comps.push(Component {
                 id,
                 h: hs,
@@ -255,7 +277,7 @@ impl Frame {
                 ss,
                 scan_bw: (wu * hs).div_ceil(hmax).div_ceil(8),
                 scan_bh: (hu * vs).div_ceil(vmax).div_ceil(8),
-                plane: vec![0; stride * mcus_y * vs * ss],
+                plane: zeroed(plane_len)?,
                 stride,
                 rx: hmax * min_ss / (hs * ss),
                 ry: vmax * min_ss / (vs * ss),

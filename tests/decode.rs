@@ -887,6 +887,25 @@ fn jpeg_progressive_hostile_inputs() {
 }
 
 #[test]
+fn jpeg_progressive_working_memory_is_budgeted() {
+    // 16384 x 16383 4:2:0 fits the pixel limit. At full scale a progressive
+    // frame needs about 1.1 GiB of coefficients and planes, over the budget.
+    // At 1/8 scale it fits.
+    let big = |sof: u8| {
+        tiny_with(|s| {
+            let seg = s.iter_mut().find(|g| g.0 == 0xc0).unwrap();
+            seg.0 = sof;
+            seg.1[1..5].copy_from_slice(&[0x3f, 0xff, 0x40, 0x00]);
+        })
+    };
+    let over = |r: Result<Image, Error>| {
+        matches!(r, Err(Error::Unsupported("image needs too much memory")))
+    };
+    assert!(over(decode_jpeg(&big(0xc2), 1)));
+    assert!(!over(decode_jpeg(&big(0xc2), 8)));
+}
+
+#[test]
 fn jpeg_rejects_over_2_pow_28_pixels() {
     // 16385 x 16384 is just over 2^28 pixels, but small at 1/8 scale.
     for sof in [0xc0, 0xc2] {
