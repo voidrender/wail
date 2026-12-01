@@ -63,12 +63,12 @@ fn palette_html(out: &mut String, title: &str, p: &Palette) {
 }
 
 fn main() {
-    let Some(dir) = std::env::args().nth(1) else {
+    let Some(arg) = std::env::args_os().nth(1) else {
         eprintln!("usage: contact_sheet <dir>");
         std::process::exit(2);
     };
-    let dir = std::fs::canonicalize(&dir).unwrap_or_else(|e| {
-        eprintln!("{dir}: {e}");
+    let dir = std::fs::canonicalize(&arg).unwrap_or_else(|e| {
+        eprintln!("{}: {e}", Path::new(&arg).display());
         std::process::exit(1);
     });
     let mut paths: Vec<PathBuf> = std::fs::read_dir(&dir)
