@@ -20,9 +20,9 @@ Options:
       --ansi         Hue-anchored slot mapping
       --print        Print swatches to stdout, write nothing to disk
       --json         Print colors.json to stdout, write nothing to disk
-      --out <dir>    Output directory (default: $XDG_CACHE_HOME/wal)
+      --out <dir>    Output directory (default: $XDG_CACHE_HOME/wail)
       --templates <dir>
-                     Template directory (default: $XDG_CONFIG_HOME/wal/templates)
+                     Template directory (default: $XDG_CONFIG_HOME/wail/templates)
   -h, --help         Show this help
   -V, --version      Show the version
 ";

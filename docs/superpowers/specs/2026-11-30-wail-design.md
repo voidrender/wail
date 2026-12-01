@@ -18,7 +18,7 @@ A real example from wraith's current pywal output: `color1` is `#4A4340` on back
 
 ## Goals
 
-- Drop-in replacement for the way wraith uses pywal. Switching wraith over means changing `Command::new("wal")` to `Command::new("wail")` in `tui/src/actions/pywal.rs` and nothing else. The flags, output files, and template syntax wraith relies on must keep working.
+- Drop-in replacement for the way wraith uses pywal. Switching wraith over means changing `Command::new("wal")` to `Command::new("wail")` in `tui/src/actions/pywal.rs` and reading from wail's own directories. The flags, output files, and template syntax wraith relies on must keep working. wail never writes to pywal's `~/.cache/wal`, so the two can be installed side by side.
 - Palettes that stay faithful to the wallpaper while meeting contrast minimums against the background.
 - Dark and light palettes from the same image.
 - Deterministic output: the same image and flags always produce the same palette from the same build on the same CPU architecture. Byte-identical output across architectures, Rust versions, or SIMD and scalar paths is not required, so `std` float math and SIMD are allowed. (Builder-check call.)
@@ -85,8 +85,8 @@ wail-only flags:
 | `--ansi` | Hue-anchored slot mapping (see above). |
 | `--print` | Print the palette to stdout as colored swatches with hex codes, and write nothing to disk. |
 | `--json` | Print `colors.json` to stdout and write nothing to disk. |
-| `--out <dir>` | Output directory. Default `$XDG_CACHE_HOME/wal`, falling back to `~/.cache/wal`. |
-| `--templates <dir>` | Template directory. Default `$XDG_CONFIG_HOME/wal/templates`, falling back to `~/.config/wal/templates`. |
+| `--out <dir>` | Output directory. Default `$XDG_CACHE_HOME/wail`, falling back to `~/.cache/wail`. |
+| `--templates <dir>` | Template directory. Default `$XDG_CONFIG_HOME/wail/templates`, falling back to `~/.config/wail/templates`. |
 | `-h`, `--help`, `-V`, `--version` | The usual. |
 
 Exit status is 0 on success and non-zero if the image cannot be read or decoded, or the output directory cannot be written.

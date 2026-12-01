@@ -45,7 +45,7 @@ pub fn run(a: &Args) -> Result<(), String> {
 
     let out = match &a.out {
         Some(p) => p.clone(),
-        None => env_dir("XDG_CACHE_HOME", ".cache")?.join("wal"),
+        None => env_dir("XDG_CACHE_HOME", ".cache")?.join("wail"),
     };
     fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let sequences = palette.sequences();
@@ -60,7 +60,7 @@ pub fn run(a: &Args) -> Result<(), String> {
         Some(p) => Some(p.clone()),
         None => env_dir("XDG_CONFIG_HOME", ".config")
             .ok()
-            .map(|d| d.join("wal/templates")),
+            .map(|d| d.join("wail/templates")),
     };
     let template_result = match templates {
         Some(dir) => render_templates(&palette, &wallpaper, &dir, &out, a.quiet),

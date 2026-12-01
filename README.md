@@ -1,6 +1,6 @@
 # wail
 
-wail turns a wallpaper into a 16-color terminal palette. It is a Rust library and command-line tool in the same family as pywal, wallust and hellwal. Its flags, output files and template syntax follow pywal, so it can replace `wal` in the [wraith](https://github.com/voidrender/wraith) desktop by changing the command name.
+wail turns a wallpaper into a 16-color terminal palette. It is a Rust library and command-line tool in the same family as pywal, wallust and hellwal. Its flags, output files and template syntax follow pywal, so it can replace `wal` in the [wraith](https://github.com/voidrender/wraith) desktop. It uses its own directories (`~/.cache/wail` and `~/.config/wail/templates`) and never touches pywal's, so both can be installed at once.
 
 wail has no crate dependencies. PNG and JPEG decoding, color math, JSON output and template rendering are all written in-house, and the binary depends only on `std`.
 
@@ -41,8 +41,8 @@ wail-only flags:
 | `--ansi` | Hue-anchored slot mapping. `color1` to `color6` take the image colors closest to red, green, yellow, blue, magenta and cyan. |
 | `--print` | Print the palette to stdout as colored swatches with hex codes. Nothing is written to disk. |
 | `--json` | Print `colors.json` to stdout. Nothing is written to disk. |
-| `--out <dir>` | Output directory. Defaults to `$XDG_CACHE_HOME/wal`, then `~/.cache/wal`. |
-| `--templates <dir>` | Template directory. Defaults to `$XDG_CONFIG_HOME/wal/templates`, then `~/.config/wal/templates`. |
+| `--out <dir>` | Output directory. Defaults to `$XDG_CACHE_HOME/wail`, then `~/.cache/wail`. |
+| `--templates <dir>` | Template directory. Defaults to `$XDG_CONFIG_HOME/wail/templates`, then `~/.config/wail/templates`. |
 | `-h`, `--help` | Show help. |
 | `-V`, `--version` | Show the version. |
 

@@ -29,11 +29,11 @@ impl Env {
     }
 
     fn cache(&self) -> PathBuf {
-        self.root.join("cache/wal")
+        self.root.join("cache/wail")
     }
 
     fn templates(&self) -> PathBuf {
-        self.root.join("config/wal/templates")
+        self.root.join("config/wail/templates")
     }
 
     fn run(&self, args: &[&str]) -> Output {
@@ -331,13 +331,13 @@ fn empty_xdg_cache_home_falls_back_to_home() {
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
-    assert!(env.root.join(".cache/wal/colors.json").is_file());
+    assert!(env.root.join(".cache/wail/colors.json").is_file());
 }
 
 #[test]
 fn relative_xdg_dirs_fall_back_to_home() {
     let env = Env::new("xdg-relative");
-    let t = env.root.join(".config/wal/templates");
+    let t = env.root.join(".config/wail/templates");
     fs::create_dir_all(&t).unwrap();
     fs::write(t.join("t.conf"), "{color1}").unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_wail"))
@@ -349,8 +349,8 @@ fn relative_xdg_dirs_fall_back_to_home() {
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
-    assert!(env.root.join(".cache/wal/colors.json").is_file());
-    assert!(env.root.join(".cache/wal/t.conf").is_file());
+    assert!(env.root.join(".cache/wail/colors.json").is_file());
+    assert!(env.root.join(".cache/wail/t.conf").is_file());
     assert!(!env.root.join("cache").exists());
 }
 
