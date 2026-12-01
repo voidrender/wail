@@ -29,6 +29,7 @@ fn main() {
             times.push(start.elapsed().as_secs_f64() * 1000.0);
         }
         times.sort_by(|a, b| a.total_cmp(b));
-        println!("{}: median {:.1} ms", file.display(), times[RUNS / 2]);
+        let median = (times[RUNS / 2 - 1] + times[RUNS / 2]) / 2.0;
+        println!("{}: median {median:.1} ms", file.display());
     }
 }
