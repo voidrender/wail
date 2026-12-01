@@ -2,14 +2,14 @@
 //!
 //! Usage: `cargo run --release --example bench -- <files...>`
 
-use std::path::Path;
+use std::path::PathBuf;
 use std::time::Instant;
 use wail::{Options, decode_file, generate};
 
 const RUNS: usize = 20;
 
 fn main() {
-    let files: Vec<String> = std::env::args().skip(1).collect();
+    let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     if files.is_empty() {
         eprintln!("usage: bench <files...>");
         std::process::exit(2);
@@ -18,10 +18,10 @@ fn main() {
         let mut times = Vec::with_capacity(RUNS);
         for _ in 0..RUNS {
             let start = Instant::now();
-            let img = match decode_file(Path::new(&file), 256) {
+            let img = match decode_file(&file, 256) {
                 Ok(img) => img,
                 Err(e) => {
-                    eprintln!("{file}: {e:?}");
+                    eprintln!("{}: {e:?}", file.display());
                     std::process::exit(1);
                 }
             };
@@ -29,6 +29,6 @@ fn main() {
             times.push(start.elapsed().as_secs_f64() * 1000.0);
         }
         times.sort_by(|a, b| a.total_cmp(b));
-        println!("{file}: median {:.1} ms", times[RUNS / 2]);
+        println!("{}: median {:.1} ms", file.display(), times[RUNS / 2]);
     }
 }
