@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use wail::__internal::generate_debug;
 use wail::{
-    Image, Mode, Options, Palette, Rgb, SlotOrder, contrast, decode_file, generate, hue_diff,
+    Image, Lch, Mode, Options, Palette, Rgb, SlotOrder, contrast, decode_file, generate, hue_diff,
 };
 
 const FIXTURES: [&str; 7] = [
@@ -171,6 +171,15 @@ fn min_chroma_kept(mode: Mode) -> f32 {
     }
 }
 
+/// Does the final accent keep enough of its source's chroma? Contrast wins
+/// when the two conflict: if the sRGB gamut cannot hold the floor at the
+/// lightness the contrast minimum needs, the accent must keep the most chroma
+/// the gamut allows there. 0.95 absorbs rounding to 8 bits.
+fn chroma_kept(mode: Mode, src: Lch, fin: Lch) -> bool {
+    let gamut_max = Lch { c: src.c, ..fin }.gamut_map().c;
+    fin.c >= min_chroma_kept(mode) * src.c || fin.c >= 0.95 * gamut_max
+}
+
 /// Returns one message per accent that breaks the fidelity bounds, and how
 /// many accents were checked.
 fn fidelity_failures(f: &str, img: &Image) -> (Vec<String>, usize) {
@@ -186,7 +195,7 @@ fn fidelity_failures(f: &str, img: &Image) -> (Vec<String>, usize) {
             checked += 1;
             let fin = p.colors[slot + 1].to_lab().to_lch();
             let dh = hue_diff(fin.h, src.h);
-            if dh > 10.0 || fin.c < min_chroma_kept(o.mode) * src.c {
+            if dh > 10.0 || !chroma_kept(o.mode, *src, fin) {
                 failures.push(format!(
                     "{f} {:?} color{}: src l={:.3} c={:.3} h={:.1}, final {} l={:.3} c={:.3} h={:.1}",
                     o.mode,
@@ -216,6 +225,22 @@ fn fidelity_bounds() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(checked > 0, "no accent had a source to check");
+}
+
+#[test]
+fn pure_blue_on_near_black_keeps_contrast_over_chroma() {
+    // On these backgrounds a 4.5:1 blue needs lightness near 0.59, where the
+    // gamut holds only about 68% of pure blue's chroma (review of the first
+    // PR). Contrast wins, and the accent keeps what the gamut allows.
+    let blue = Rgb { r: 0, g: 0, b: 255 };
+    for v in [0x11, 0x13, 0x15] {
+        let img = mix(&[(Rgb { r: v, g: v, b: v }, 80), (blue, 20)]);
+        let (fail, n) = fidelity_failures(&format!("bg {v:#x}"), &img);
+        assert!(fail.is_empty(), "{}", fail.join("\n"));
+        assert!(n > 0, "bg {v:#x}: blue was not an accent");
+        let p = generate(&img, &MODES[0]);
+        check_contrast(&p, false);
+    }
 }
 
 /// Returns how many ANSI accents had enough chroma to be checked.

@@ -145,7 +145,7 @@ The numeric thresholds above are starting values. The builder should tune them a
 
 Fidelity has two checks (builder-check call):
 
-- Numeric, enforced in tests: outside `--ansi` mode, each accent's final OKLCH hue stays within 10° of its source cluster's hue whenever the source chroma is at least 0.04. Gamut mapping keeps at least 70% of the cluster's chroma.
+- Numeric, enforced in tests: outside `--ansi` mode, each accent's final OKLCH hue stays within 10° of its source cluster's hue whenever the source chroma is at least 0.04. Gamut mapping keeps at least 70% of the cluster's chroma in dark mode and 50% in light mode, where light saturated hues must darken to reach 4.5:1 on a near-white background. Contrast minimums win when the two conflict. For example, pure blue on a near-black background needs lightness near 0.59 to reach 4.5:1, and the sRGB gamut holds only about 68% of its chroma there. In that case the accent keeps the most chroma the gamut allows at that lightness and hue.
 - Visual, reviewed by the project owner: a `contact-sheet` dev tool renders an HTML page showing each corpus image next to its dark and light palettes. Tuning is done when the owner signs off on that page.
 
 ## Library API sketch
