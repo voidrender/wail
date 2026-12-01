@@ -11,9 +11,11 @@ use crate::{Error, Image};
 /// a huge allocation (ruling R8).
 const MAX_RAW: u64 = 1 << 30;
 
-/// Decodes an in-memory PNG or JPEG, shrinking it so its longest side is
-/// roughly `max_dim`. The format comes from the leading bytes, never from a
-/// file name.
+/// Decodes an in-memory PNG or JPEG and shrinks it toward `max_dim` on its
+/// longest side. `max_dim` is a target, not a bound. The shrink factor is an
+/// integer and never exceeds the shorter side, so a thin image such as
+/// 4000×1 comes back at full size. The format comes from the leading bytes,
+/// never from a file name.
 pub fn decode_bytes(data: &[u8], max_dim: u32) -> Result<Image, Error> {
     let max_dim = max_dim.max(1);
     let img = if data.starts_with(&png::SIGNATURE) {
