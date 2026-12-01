@@ -1,7 +1,7 @@
 use std::path::PathBuf;
+use wail::__internal::generate_debug;
 use wail::{
-    Image, Mode, Options, Palette, Rgb, SlotOrder, contrast, decode_file, generate, generate_debug,
-    hue_diff,
+    Image, Mode, Options, Palette, Rgb, SlotOrder, contrast, decode_file, generate, hue_diff,
 };
 
 const FIXTURES: [&str; 7] = [

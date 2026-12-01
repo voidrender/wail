@@ -11,13 +11,14 @@ mod test_support;
 pub use color::{Lab, Lch, Rgb, contrast, hue_diff};
 pub use decode::{decode_bytes, decode_file};
 pub use image::Image;
-pub use palette::{Mode, Options, Palette, SlotOrder, generate, generate_debug};
+pub use palette::{Mode, Options, Palette, SlotOrder, generate};
 pub use template::TemplateError;
 
 #[doc(hidden)]
 pub mod __internal {
     pub use crate::decode::jpeg::{decode_jpeg, jpeg_size};
     pub use crate::decode::png::decode_png;
+    pub use crate::palette::generate_debug;
 }
 
 use std::fmt;
