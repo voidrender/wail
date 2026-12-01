@@ -102,9 +102,8 @@ rm -f .tmp-pal.ppm
 
 # Reference decodes.
 # PNG and JPEG references share the X.ppm namespace, so a stem must not exist
-# as both. pal-plasma is the one exception: its PNG gets no reference and
-# pal-plasma.ppm is the JPEG's reference. trunc is also allowed because
-# neither trunc file has a reference.
+# as both. Two stems are allowed. pal-plasma's PNG gets no reference, so
+# pal-plasma.ppm is the JPEG's. Neither trunc file has a reference.
 for f in *.png; do
   b=${f%.png}
   if [ -e "$b.jpg" ] && [ "$b" != pal-plasma ] && [ "$b" != trunc ]; then
