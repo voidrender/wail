@@ -441,10 +441,13 @@ fn bright_pairs_stay_distinct_near_black_and_white() {
 
 fn assert_gray_spacing(p: &Palette, what: &str) {
     let ls: Vec<f32> = p.colors[1..7].iter().map(|c| c.to_lab().l).collect();
-    for w in ls.windows(2) {
-        // The spec spaces monochrome grays 0.06 apart (rulings R15a, R15b).
-        // 0.059 allows for rounding to 8 bits.
-        assert!((w[1] - w[0]).abs() >= 0.059, "{what}: grays at L {ls:?}");
+    // The spec spaces monochrome grays 0.06 apart (rulings R15a, R15b).
+    // 0.059 allows for rounding to 8 bits. Every pair is checked, so a ladder
+    // that turns back on itself still fails.
+    for (i, a) in ls.iter().enumerate() {
+        for b in &ls[i + 1..] {
+            assert!((a - b).abs() >= 0.059, "{what}: grays at L {ls:?}");
+        }
     }
 }
 
