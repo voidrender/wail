@@ -6,14 +6,16 @@ use std::path::Path;
 
 use crate::{Error, Image};
 
-const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+/// Largest decoded buffer accepted, in bytes, so a forged header can't force
+/// a huge allocation (ruling R8).
+const MAX_RAW: u64 = 1 << 30;
 
 /// Decodes an in-memory PNG or JPEG, shrinking it so its longest side is
 /// roughly `max_dim`. The format comes from the leading bytes, never from a
 /// file name.
 pub fn decode_bytes(data: &[u8], max_dim: u32) -> Result<Image, Error> {
     let max_dim = max_dim.max(1);
-    let img = if data.starts_with(&PNG_SIGNATURE) {
+    let img = if data.starts_with(&png::SIGNATURE) {
         png::decode_png(data)?
     } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
         let (w, h) = jpeg::jpeg_size(data)?;

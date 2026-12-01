@@ -1,10 +1,11 @@
 //! PNG decoder. Alpha is composited over black and the result is 8-bit RGB.
 
+use super::MAX_RAW;
 use super::inflate::zlib_decompress;
 use crate::{Error, Image, Rgb};
 
-const SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
-const MAX_RAW: u64 = 1 << 30;
+/// The eight bytes every PNG file starts with.
+pub(super) const SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
 const BLACK: Rgb = Rgb { r: 0, g: 0, b: 0 };
 
 /// Adam7 passes as `(x0, y0, dx, dy)`.

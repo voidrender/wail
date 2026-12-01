@@ -11,11 +11,9 @@ mod huffman;
 mod idct;
 mod progressive;
 
+use super::MAX_RAW;
 use crate::{Error, Image, Rgb};
 use huffman::{BitReader, HuffTable};
-
-/// Largest decoded RGB buffer accepted, in bytes.
-const MAX_RAW: u64 = 1 << 30;
 
 /// Largest full-resolution image accepted, in pixels, at any scale.
 const MAX_PIXELS: u64 = 1 << 28;
