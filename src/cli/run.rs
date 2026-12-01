@@ -85,11 +85,17 @@ fn current_uid() -> u32 {
         .unwrap_or(u32::MAX)
 }
 
+/// The temporary file `write_atomic` uses for `path`. The process id keeps
+/// two overlapping runs from writing the same temporary file.
+fn temp_path(path: &Path) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!(".{name}.{}.wail-tmp", std::process::id()))
+}
+
 /// Writes `data` to `path` through a temporary file in the same directory.
 fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     let err = |e: std::io::Error| format!("{}: {e}", path.display());
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let tmp = path.with_file_name(format!(".{name}.wail-tmp"));
+    let tmp = temp_path(path);
     let result = (|| {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(data)?;
@@ -271,6 +277,13 @@ mod tests {
     #[test]
     fn missing_directory_is_ignored() {
         write_terminals(Path::new("/nonexistent/pts"), 0, b"seq");
+    }
+
+    #[test]
+    fn temp_path_is_hidden_and_unique_per_process() {
+        let tmp = temp_path(Path::new("/out/colors.json"));
+        let want = format!("/out/.colors.json.{}.wail-tmp", std::process::id());
+        assert_eq!(tmp, PathBuf::from(want));
     }
 
     #[test]
