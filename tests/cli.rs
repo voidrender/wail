@@ -270,6 +270,26 @@ fn polaroid_flag_writes_a_png() {
 }
 
 #[test]
+fn polaroid_title_replaces_the_file_name() {
+    let env = Env::new("polaroid-title");
+    let render = |name: &str, extra: &[&str]| {
+        let out = env.root.join(name);
+        let mut args = vec!["-i", "", "-q", "-s", "--polaroid", out.to_str().unwrap()];
+        let img = fixture("pal-plasma.png");
+        args[1] = &img;
+        args.extend_from_slice(extra);
+        let o = env.run(&args);
+        assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+        wail::decode_file(&out, 4096).unwrap()
+    };
+    let default = render("a.png", &[]);
+    let same = render("b.png", &["--polaroid-title", "pal-plasma"]);
+    let other = render("c.png", &["--polaroid-title", "beach day"]);
+    assert_eq!(default, same);
+    assert_ne!(default, other);
+}
+
+#[test]
 fn unwritable_polaroid_path_exits_1() {
     let env = Env::new("polaroid-bad");
     let o = env.run(&[
@@ -342,6 +362,7 @@ fn help_and_version() {
         "--out",
         "--templates",
         "--polaroid",
+        "--polaroid-title",
         "-h",
         "-V",
     ] {

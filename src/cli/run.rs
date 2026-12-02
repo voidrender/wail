@@ -36,7 +36,10 @@ pub fn run(a: &Args) -> Result<(), String> {
 
     // Asked for by path, so it is written even with --json or --print.
     if let Some(path) = &a.polaroid {
-        let label = a.image.file_stem().unwrap_or_default().to_string_lossy();
+        let label = match &a.polaroid_title {
+            Some(title) => title.into(),
+            None => a.image.file_stem().unwrap_or_default().to_string_lossy(),
+        };
         let png = encode_png(&render_polaroid(&image, &palette, &label));
         write_atomic(path, &png)?;
     }

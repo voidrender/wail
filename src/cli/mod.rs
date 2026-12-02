@@ -25,6 +25,8 @@ Options:
                      Template directory (default: $XDG_CONFIG_HOME/wail/templates)
       --polaroid <path>
                      Also write a pixel-art polaroid of the palette as a PNG
+      --polaroid-title <text>
+                     Polaroid label (default: the image's file name)
   -h, --help         Show this help
   -V, --version      Show the version
 ";

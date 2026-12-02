@@ -15,6 +15,7 @@ pub struct Args {
     pub out: Option<PathBuf>,
     pub templates: Option<PathBuf>,
     pub polaroid: Option<PathBuf>,
+    pub polaroid_title: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -39,6 +40,7 @@ pub fn parse(argv: impl Iterator<Item = OsString>) -> Result<Action, String> {
         out: None,
         templates: None,
         polaroid: None,
+        polaroid_title: None,
     };
     while let Some(arg) = argv.next() {
         let Some(s) = arg.to_str() else {
@@ -66,6 +68,15 @@ pub fn parse(argv: impl Iterator<Item = OsString>) -> Result<Action, String> {
                     };
                     *slot = Some(v.into());
                 }
+                "polaroid-title" => {
+                    let v = inline
+                        .or_else(|| argv.next())
+                        .ok_or("--polaroid-title needs a value")?;
+                    let title = v
+                        .into_string()
+                        .map_err(|v| format!("--polaroid-title {v:?} is not valid UTF-8"))?;
+                    a.polaroid_title = Some(title);
+                }
                 _ => return Err(format!("unknown flag --{name}")),
             }
         } else if let Some(shorts) = s.strip_prefix('-').filter(|r| !r.is_empty()) {
@@ -91,6 +102,9 @@ pub fn parse(argv: impl Iterator<Item = OsString>) -> Result<Action, String> {
         }
     }
     a.image = image.ok_or("missing required -i <image>")?.into();
+    if a.polaroid_title.is_some() && a.polaroid.is_none() {
+        return Err("--polaroid-title needs --polaroid".into());
+    }
     Ok(Action::Run(a))
 }
 
@@ -134,6 +148,25 @@ mod tests {
         assert_eq!(a.out, Some("o".into()));
         assert_eq!(a.templates, Some("t".into()));
         assert_eq!(a.polaroid, Some("p.png".into()));
+        assert_eq!(a.polaroid_title, None);
+    }
+
+    #[test]
+    fn polaroid_title() {
+        let a = run(&[
+            "-i",
+            "x",
+            "--polaroid",
+            "p.png",
+            "--polaroid-title",
+            "my desk",
+        ]);
+        assert_eq!(a.polaroid_title.as_deref(), Some("my desk"));
+        let a = run(&["--polaroid-title=", "--polaroid=p.png", "-i", "x"]);
+        assert_eq!(a.polaroid_title.as_deref(), Some(""));
+        let e = p(&["-i", "x", "--polaroid-title", "t"]).unwrap_err();
+        assert!(e.contains("needs --polaroid"), "{e}");
+        assert!(p(&["-i", "x", "--polaroid", "p", "--polaroid-title"]).is_err());
     }
 
     #[test]
