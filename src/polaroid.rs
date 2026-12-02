@@ -55,9 +55,9 @@ const BLACK: Rgb = Rgb { r: 0, g: 0, b: 0 };
 /// and `label` written under the swatches.
 ///
 /// The photo is a center crop of the wallpaper, posterized to a few dozen
-/// flat colors. The label is lowercased, and characters outside `a-z`,
-/// `0-9`, space, `-`, `_` and `.` are dropped. The result is 1040 by 1256
-/// pixels.
+/// flat colors. The label is lowercased. It keeps letters, digits, spaces
+/// and the punctuation in ``-_.'"!?,:&+/()#``, and drops any other
+/// character. The result is 1040 by 1256 pixels.
 pub fn render_polaroid(wallpaper: &Image, palette: &Palette, label: &str) -> Image {
     let c = palette.colors;
     let mut cv = Canvas::new(CANVAS_W, CANVAS_H, palette.background);
@@ -414,6 +414,18 @@ fn glyph(c: char) -> Option<[u8; 5]> {
         '_' => [0b000, 0b000, 0b000, 0b000, 0b111],
         '.' => [0b000, 0b000, 0b000, 0b000, 0b010],
         ' ' => [0; 5],
+        '\'' => [0b010, 0b010, 0b000, 0b000, 0b000],
+        '"' => [0b101, 0b101, 0b000, 0b000, 0b000],
+        '!' => [0b010, 0b010, 0b010, 0b000, 0b010],
+        '?' => [0b110, 0b001, 0b010, 0b000, 0b010],
+        ',' => [0b000, 0b000, 0b000, 0b010, 0b100],
+        ':' => [0b000, 0b010, 0b000, 0b010, 0b000],
+        '&' => [0b010, 0b101, 0b010, 0b101, 0b011],
+        '+' => [0b000, 0b010, 0b111, 0b010, 0b000],
+        '/' => [0b001, 0b001, 0b010, 0b100, 0b100],
+        '(' => [0b001, 0b010, 0b010, 0b010, 0b001],
+        ')' => [0b100, 0b010, 0b010, 0b010, 0b100],
+        '#' => [0b101, 0b111, 0b101, 0b111, 0b101],
         _ => return None,
     })
 }
@@ -539,10 +551,13 @@ mod tests {
 
     #[test]
     fn every_font_glyph_is_defined() {
-        for c in ('a'..='z').chain('0'..='9').chain("-_. ".chars()) {
+        for c in ('a'..='z')
+            .chain('0'..='9')
+            .chain("-_. '\"!?,:&+/()#".chars())
+        {
             assert!(glyph(c).is_some(), "{c}");
         }
-        assert!(glyph('?').is_none());
+        assert!(glyph('@').is_none());
     }
 
     #[test]

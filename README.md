@@ -70,7 +70,7 @@ wail -i forest.jpg --polaroid forest-polaroid.png
 wail -i forest.jpg --polaroid forest-polaroid.png --polaroid-title "forest walk"
 ```
 
-`--polaroid` draws the wallpaper as a small pixel-art photo in a polaroid frame and writes it as a 1040×1256 PNG. The 16 palette colors sit under the photo as two rows of swatches, `color0` to `color7` on top. The wallpaper's file name, without its extension, is written under them in a 3×5 pixel font. `--polaroid-title` replaces it with your own text, and an empty title leaves the label blank. Letters, digits, spaces, `-`, `_` and `.` are kept, and the label is cut short before it reaches the heart.
+`--polaroid` draws the wallpaper as a small pixel-art photo in a polaroid frame and writes it as a 1040×1256 PNG. The 16 palette colors sit under the photo as two rows of swatches, `color0` to `color7` on top. The wallpaper's file name, without its extension, is written under them in a 3×5 pixel font. `--polaroid-title` replaces it with your own text, and an empty title leaves the label blank. The label keeps letters, digits, spaces and the punctuation in ``-_.'"!?,:&+/()#``. Other characters are dropped, and the label is cut short before it reaches the heart.
 
 The photo is a center crop of the wallpaper, reduced to 28 flat colors. The backdrop uses the palette's background, and the heart and tape take two of its accents. The polaroid follows `-l` and `--ansi` like the rest of the output. It is written even with `--json` or `--print`, because the path is given explicitly.
 
