@@ -23,6 +23,7 @@
 mod cluster;
 mod color;
 mod decode;
+mod encode;
 mod image;
 mod output;
 mod palette;
@@ -32,6 +33,7 @@ mod test_support;
 
 pub use color::{Lab, Lch, Rgb, contrast, hue_diff};
 pub use decode::{decode_bytes, decode_file};
+pub use encode::encode_png;
 pub use image::Image;
 pub use palette::{Mode, Options, Palette, SlotOrder, generate};
 pub use template::TemplateError;

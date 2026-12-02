@@ -5,7 +5,7 @@ use super::inflate::zlib_decompress;
 use crate::{Error, Image, Rgb};
 
 /// The eight bytes every PNG file starts with.
-pub(super) const SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
+pub(crate) const SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
 const BLACK: Rgb = Rgb { r: 0, g: 0, b: 0 };
 
 /// Adam7 passes as `(x0, y0, dx, dy)`.
@@ -45,7 +45,7 @@ fn crc_tables() -> &'static [[u32; 256]; 8] {
     })
 }
 
-fn crc32(parts: [&[u8]; 2]) -> u32 {
+pub(crate) fn crc32(parts: [&[u8]; 2]) -> u32 {
     let t = crc_tables();
     let mut crc = 0xffff_ffffu32;
     for part in parts {
