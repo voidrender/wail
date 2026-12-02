@@ -27,16 +27,18 @@ const MAX_MATCH: usize = 258;
 ///
 /// # Panics
 ///
-/// Panics if `image.pixels` holds fewer than `width * height` pixels.
+/// Panics if `width` or `height` is 0, which PNG does not allow, or if
+/// `image.pixels` holds fewer than `width * height` pixels.
 pub fn encode_png(image: &Image) -> Vec<u8> {
     let (w, h) = (image.width as usize, image.height as usize);
+    assert!(w > 0 && h > 0, "PNG images must be at least 1x1");
     assert!(image.pixels.len() >= w * h, "image has too few pixels");
     let stride = w * 3;
     let mut raw = Vec::with_capacity((stride + 1) * h);
     let mut prev = vec![0u8; stride];
     let mut cur = Vec::with_capacity(stride);
     let mut candidates = [vec![0u8; stride], vec![0u8; stride], vec![0u8; stride]];
-    for row in image.pixels.chunks_exact(w.max(1)).take(h) {
+    for row in image.pixels.chunks_exact(w).take(h) {
         cur.clear();
         cur.extend(row.iter().flat_map(|p| [p.r, p.g, p.b]));
         for i in 0..stride {
@@ -220,6 +222,26 @@ mod tests {
     fn png_round_trips_one_pixel() {
         let img = image(1, 1, |_, _| Rgb { r: 9, g: 8, b: 7 });
         assert_eq!(decode_png(&encode_png(&img)).unwrap(), img);
+    }
+
+    #[test]
+    #[should_panic(expected = "at least 1x1")]
+    fn zero_width_panics() {
+        encode_png(&image(0, 5, |_, _| Rgb { r: 0, g: 0, b: 0 }));
+    }
+
+    #[test]
+    #[should_panic(expected = "at least 1x1")]
+    fn zero_height_panics() {
+        encode_png(&image(5, 0, |_, _| Rgb { r: 0, g: 0, b: 0 }));
+    }
+
+    #[test]
+    #[should_panic(expected = "too few pixels")]
+    fn short_pixel_buffer_panics() {
+        let mut img = image(4, 4, |_, _| Rgb { r: 0, g: 0, b: 0 });
+        img.pixels.pop();
+        encode_png(&img);
     }
 
     #[test]
