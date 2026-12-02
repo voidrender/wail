@@ -55,7 +55,7 @@ const BLACK: Rgb = Rgb { r: 0, g: 0, b: 0 };
 /// and `label` written under the swatches.
 ///
 /// The photo is a center crop of the wallpaper, posterized to a few dozen
-/// flat colors. The label is lowercased. It keeps letters, digits, spaces
+/// flat colors. The label is lowercased. It keeps ASCII letters, digits, spaces
 /// and the punctuation in ``-_.'"!?,:&+/()#``, and drops any other
 /// character. The result is 1040 by 1256 pixels.
 pub fn render_polaroid(wallpaper: &Image, palette: &Palette, label: &str) -> Image {

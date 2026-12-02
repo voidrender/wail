@@ -85,7 +85,7 @@ The polaroid is a PNG of 1040×1256 pixels. It is written atomically, like the o
 
 - **Photo.** The top of the frame holds a 96×84 photo made from the wallpaper.
 - **Swatches.** Below the photo are two rows of eight swatches. `color0` to `color7` are on the top row and `color8` to `color15` on the bottom row.
-- **Label.** Under the swatches is a label in a 3×5 pixel font. It is the image's file name without its extension, or the `--polaroid-title` text. The label is lowercased and keeps letters, digits, spaces and the characters ``-_.'"!?,:&+/()#``. Other characters are dropped, and long labels are cut off before they reach the heart in the corner. Up to 21 characters fit.
+- **Label.** Under the swatches is a label in a 3×5 pixel font. It is the image's file name without its extension, or the `--polaroid-title` text. The label is lowercased and keeps the ASCII letters `a` to `z`, the digits, spaces and the characters ``-_.'"!?,:&+/()#``. Every other character is dropped, including accented letters, so `café` becomes `caf`, and long labels are cut off before they reach the heart in the corner. Up to 21 characters fit.
 - **Decorations.** The heart takes the strongest warm accent from `color1` to `color6`, and the tape at the top takes the strongest of the rest. The dotted backdrop and the frame's shadow come from the palette's background, and the four sparkles use `color9`, `color11`, `color13` and `color14`.
 
 ### How the photo is made
