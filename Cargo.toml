@@ -9,7 +9,7 @@ repository = "https://github.com/voidrender/wail"
 readme = "README.md"
 keywords = ["pywal", "palette", "colorscheme", "wallpaper", "terminal"]
 categories = ["command-line-utilities", "multimedia::images"]
-exclude = ["/.github", "/.coderabbit.yaml", "/docs", "/scripts"]
+exclude = ["/.github", "/.coderabbit.yaml", "/assets", "/docs", "/scripts"]
 
 [dependencies]
 

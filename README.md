@@ -1,5 +1,9 @@
 # wail
 
+<p align="center">
+  <img src="assets/polaroid.png" alt="A pixel-art polaroid of a green meadow wallpaper, with the 16 colors wail picked from it as swatches on the frame" width="390">
+</p>
+
 wail turns a wallpaper into a 16-color terminal palette. It is a Rust library and command-line tool in the same family as pywal, wallust and hellwal. Its flags, output files and template syntax follow pywal, so it can replace `wal` in the [wraith](https://github.com/voidrender/wraith) desktop.
 
 By default wail uses its own directories rather than pywal's, so both can be installed at once. It writes to `$XDG_CACHE_HOME/wail` and reads templates from `$XDG_CONFIG_HOME/wail/templates`. When those variables are unset or not absolute paths, it uses `~/.cache/wail` and `~/.config/wail/templates`. Switching a tool from `wal` to `wail` therefore takes more than the command name. The tool must read rendered files from wail's cache directory, and its templates must move to wail's template directory. A tool that can't change its paths can pass `--out ~/.cache/wal --templates ~/.config/wal/templates` instead, which writes into pywal's cache and overwrites its files.
