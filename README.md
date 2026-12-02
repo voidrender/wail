@@ -45,6 +45,7 @@ wail-only flags:
 | `--json` | Print `colors.json` to stdout. Nothing is written to disk. |
 | `--out <dir>` | Output directory. Defaults to `$XDG_CACHE_HOME/wail`, then `~/.cache/wail`. |
 | `--templates <dir>` | Template directory. Defaults to `$XDG_CONFIG_HOME/wail/templates`, then `~/.config/wail/templates`. |
+| `--polaroid <path>` | Also write a pixel-art polaroid of the palette to `<path>` as a PNG. See [Polaroid](#polaroid). |
 | `-h`, `--help` | Show help. |
 | `-V`, `--version` | Show the version. |
 
@@ -60,6 +61,16 @@ A normal run writes these files to the output directory:
 - One rendered file for each template in the template directory, under the same filename.
 
 Unless `-s` is given, wail also writes `sequences` to every `/dev/pts/*` device owned by the current user, which recolors open terminals. Failures on individual terminals are ignored. Files are written atomically, so a program reading `colors.json` never sees a partial file. Unless `-q` is given, wail then prints the palette to stdout as swatches, the same view `--print` gives.
+
+## Polaroid
+
+```sh
+wail -i forest.jpg --polaroid forest-polaroid.png
+```
+
+`--polaroid` draws the wallpaper as a small pixel-art photo in a polaroid frame and writes it as a 1040×1256 PNG. The 16 palette colors sit under the photo as two rows of swatches, `color0` to `color7` on top. The wallpaper's file name, without its extension, is written under them in a 3×5 pixel font. Letters, digits, spaces, `-`, `_` and `.` are kept, and the label is cut short before it reaches the heart.
+
+The photo is a center crop of the wallpaper, reduced to 28 flat colors. The backdrop uses the palette's background, and the heart and tape take two of its accents. The polaroid follows `-l` and `--ansi` like the rest of the output. It is written even with `--json` or `--print`, because the path is given explicitly.
 
 ## Templates
 

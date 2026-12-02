@@ -23,6 +23,8 @@ Options:
       --out <dir>    Output directory (default: $XDG_CACHE_HOME/wail)
       --templates <dir>
                      Template directory (default: $XDG_CONFIG_HOME/wail/templates)
+      --polaroid <path>
+                     Also write a pixel-art polaroid of the palette as a PNG
   -h, --help         Show this help
   -V, --version      Show the version
 ";
