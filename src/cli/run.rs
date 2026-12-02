@@ -5,7 +5,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{IsTerminal, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use wail::{Mode, Options, Palette, SlotOrder, decode_file, generate};
+use wail::{Mode, Options, Palette, SlotOrder, decode_file, encode_png, generate, render_polaroid};
 
 const O_NONBLOCK: i32 = 0o4000;
 const O_NOCTTY: i32 = 0o400;
@@ -33,6 +33,16 @@ pub fn run(a: &Args) -> Result<(), String> {
         },
     };
     let palette = generate(&image, &options);
+
+    // Asked for by path, so it is written even with --json or --print.
+    if let Some(path) = &a.polaroid {
+        let label = match &a.polaroid_title {
+            Some(title) => title.into(),
+            None => a.image.file_stem().unwrap_or_default().to_string_lossy(),
+        };
+        let png = encode_png(&render_polaroid(&image, &palette, &label));
+        write_atomic(path, &png)?;
+    }
 
     if a.json {
         write_stdout(&format!("{}\n", palette.to_json(&wallpaper)));

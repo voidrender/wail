@@ -252,6 +252,59 @@ fn print_flag_writes_nothing() {
 }
 
 #[test]
+fn polaroid_flag_writes_a_png() {
+    let env = Env::new("polaroid");
+    let out = env.root.join("snap.png");
+    let o = env.run(&[
+        "-i",
+        &fixture("pal-plasma.png"),
+        "--json",
+        "-s",
+        "--polaroid",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let img = wail::decode_file(&out, 4096).unwrap();
+    assert_eq!((img.width, img.height), (1040, 1256));
+    assert!(!env.cache().exists());
+}
+
+#[test]
+fn polaroid_title_replaces_the_file_name() {
+    let env = Env::new("polaroid-title");
+    let render = |name: &str, extra: &[&str]| {
+        let out = env.root.join(name);
+        let mut args = vec!["-i", "", "-q", "-s", "--polaroid", out.to_str().unwrap()];
+        let img = fixture("pal-plasma.png");
+        args[1] = &img;
+        args.extend_from_slice(extra);
+        let o = env.run(&args);
+        assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+        wail::decode_file(&out, 4096).unwrap()
+    };
+    let default = render("a.png", &[]);
+    let same = render("b.png", &["--polaroid-title", "pal-plasma"]);
+    let other = render("c.png", &["--polaroid-title", "beach day"]);
+    assert_eq!(default, same);
+    assert_ne!(default, other);
+}
+
+#[test]
+fn unwritable_polaroid_path_exits_1() {
+    let env = Env::new("polaroid-bad");
+    let o = env.run(&[
+        "-i",
+        &fixture("pal-plasma.png"),
+        "-q",
+        "-s",
+        "--polaroid",
+        env.root.join("missing/snap.png").to_str().unwrap(),
+    ]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).starts_with("wail: "));
+}
+
+#[test]
 fn normal_run_prints_swatches_unless_quiet() {
     let env = Env::new("swatches");
     let o = env.run(&["-i", &fixture("pal-plasma.png"), "-s"]);
@@ -308,6 +361,8 @@ fn help_and_version() {
         "--json",
         "--out",
         "--templates",
+        "--polaroid",
+        "--polaroid-title",
         "-h",
         "-V",
     ] {

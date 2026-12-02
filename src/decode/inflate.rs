@@ -244,7 +244,7 @@ pub(crate) fn zlib_decompress(data: &[u8], max_len: usize) -> Result<Vec<u8>, Er
 /// cannot overflow a `u32`. Each 16-byte block adds its bytes to `b` with
 /// weights 16 down to 1 in one step, which breaks the byte-to-byte
 /// dependency and lets the compiler vectorize the loop.
-fn adler32(data: &[u8]) -> u32 {
+pub(crate) fn adler32(data: &[u8]) -> u32 {
     let (mut a, mut b) = (1u32, 0u32);
     for chunk in data.chunks(5552) {
         const WEIGHTS: [u32; 16] = [16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];

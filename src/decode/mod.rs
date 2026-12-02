@@ -1,4 +1,4 @@
-mod inflate;
+pub(crate) mod inflate;
 pub(crate) mod jpeg;
 pub(crate) mod png;
 

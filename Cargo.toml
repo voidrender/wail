@@ -1,6 +1,6 @@
 [package]
 name = "wail"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Generate contrast-checked 16-color terminal palettes from wallpapers, with pywal-compatible output"
@@ -9,7 +9,7 @@ repository = "https://github.com/voidrender/wail"
 readme = "README.md"
 keywords = ["pywal", "palette", "colorscheme", "wallpaper", "terminal"]
 categories = ["command-line-utilities", "multimedia::images"]
-exclude = ["/.github", "/.coderabbit.yaml", "/docs", "/scripts"]
+exclude = ["/.github", "/.coderabbit.yaml", "/assets", "/docs", "/scripts"]
 
 [dependencies]
 
