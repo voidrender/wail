@@ -25,6 +25,7 @@ wail -i ~/Pictures/wallpapers/forest.jpg
 wail -i forest.jpg -l            # light palette
 wail -i forest.jpg --ansi --print
 wail -i forest.jpg --json | jq .colors.color1
+wail -i forest.jpg --polaroid ~/forest.png --polaroid-title "forest walk"
 ```
 
 ### Flags
@@ -45,16 +46,16 @@ wail-only flags:
 | Flag | Meaning |
 |---|---|
 | `--ansi` | Hue-anchored slot mapping. `color1` to `color6` take the image colors closest to red, green, yellow, blue, magenta and cyan. |
-| `--print` | Print the palette to stdout as colored swatches with hex codes. Nothing is written to disk. |
-| `--json` | Print `colors.json` to stdout. Nothing is written to disk. |
+| `--print` | Print the palette to stdout as colored swatches with hex codes. Nothing is written to disk except a `--polaroid` file. |
+| `--json` | Print `colors.json` to stdout. Nothing is written to disk except a `--polaroid` file. |
 | `--out <dir>` | Output directory. Defaults to `$XDG_CACHE_HOME/wail`, then `~/.cache/wail`. |
 | `--templates <dir>` | Template directory. Defaults to `$XDG_CONFIG_HOME/wail/templates`, then `~/.config/wail/templates`. |
 | `--polaroid <path>` | Also write a pixel-art polaroid of the palette to `<path>` as a PNG. See [Polaroid](#polaroid). |
-| `--polaroid-title <text>` | Label for the polaroid instead of the image's file name. Requires `--polaroid`. |
+| `--polaroid-title <text>` | Label for the polaroid instead of the image's file name. An empty value leaves the label blank. Requires `--polaroid`. |
 | `-h`, `--help` | Show help. |
 | `-V`, `--version` | Show the version. |
 
-By default `color1` to `color6` hold the wallpaper's six most prominent accents, strongest first. The exit status is 0 on success. It is non-zero if the image cannot be read or decoded, or the output directory cannot be written.
+By default `color1` to `color6` hold the wallpaper's six most prominent accents, strongest first. The exit status is 0 on success. It is 1 if the image cannot be read or decoded, or if the output directory or the `--polaroid` file cannot be written. It is 2 for a usage error, such as an unknown flag or `--polaroid-title` without `--polaroid`.
 
 ## Output
 
@@ -69,14 +70,32 @@ Unless `-s` is given, wail also writes `sequences` to every `/dev/pts/*` device 
 
 ## Polaroid
 
+`--polaroid <path>` writes a pixel-art picture of the palette: the wallpaper as a small photo in a polaroid frame, with the palette's 16 colors as swatches on the frame. The picture at the top of this README is one.
+
 ```sh
 wail -i forest.jpg --polaroid forest-polaroid.png
 wail -i forest.jpg --polaroid forest-polaroid.png --polaroid-title "forest walk"
+wail -i forest.jpg --polaroid forest-polaroid.png --polaroid-title ""   # no label
+wail -i forest.jpg -l --json --polaroid forest-light.png                # light palette, no cache files
 ```
 
-`--polaroid` draws the wallpaper as a small pixel-art photo in a polaroid frame and writes it as a 1040×1256 PNG. The 16 palette colors sit under the photo as two rows of swatches, `color0` to `color7` on top. The wallpaper's file name, without its extension, is written under them in a 3×5 pixel font. `--polaroid-title` replaces it with your own text, and an empty title leaves the label blank. The label keeps letters, digits, spaces and the punctuation in ``-_.'"!?,:&+/()#``. Other characters are dropped, and the label is cut short before it reaches the heart.
+The polaroid is a PNG of 1040×1256 pixels. It is written atomically, like the other output files. It is also written with `--json` or `--print`, since you asked for it by path, so `--json --polaroid` makes a polaroid without touching the cache directory. The image comes from the same run as the palette, so `-l` and `--ansi` change it too.
 
-The photo is a center crop of the wallpaper, reduced to 28 flat colors. The backdrop uses the palette's background, and the heart and tape take two of its accents. The polaroid follows `-l` and `--ansi` like the rest of the output. It is written even with `--json` or `--print`, because the path is given explicitly.
+### Layout
+
+- **Photo.** The top of the frame holds a 96×84 photo made from the wallpaper.
+- **Swatches.** Below the photo are two rows of eight swatches. `color0` to `color7` are on the top row and `color8` to `color15` on the bottom row.
+- **Label.** Under the swatches is a label in a 3×5 pixel font. It is the image's file name without its extension, or the `--polaroid-title` text. The label is lowercased and keeps letters, digits, spaces and the characters ``-_.'"!?,:&+/()#``. Other characters are dropped, and long labels are cut off before they reach the heart in the corner. Up to 21 characters fit.
+- **Decorations.** The heart takes the strongest warm accent from `color1` to `color6`, and the tape at the top takes the strongest of the rest. The dotted backdrop and the frame's shadow come from the palette's background, and the four sparkles use `color9`, `color11`, `color13` and `color14`.
+
+### How the photo is made
+
+1. wail decodes the wallpaper at the same reduced size it uses for the palette, about 256 pixels on its longest side.
+2. Near-black letterbox or pillarbox bars are trimmed off. Each bar can take at most a quarter of its side, so a dark wallpaper is never trimmed away.
+3. The largest centered region with the photo's aspect ratio is cropped and averaged down to 96×84. The crop is always centered, so a subject near the edge of a wide wallpaper may be cut off.
+4. The photo's colors are clustered into 28 groups with the same OKLab k-means that builds the palette, and each pixel is replaced by its group's color. This gives the flat look of pixel art.
+
+The whole picture is drawn at 130×157 and scaled up 8 times with nearest-neighbor sampling, so every art pixel is an 8×8 block. wail writes the PNG with its own encoder, with no crate dependencies. Each row gets the PNG filter that suits it best, and the compressor stores repeated bytes as runs. Polaroids of 52 sample wallpapers came out between 40 and 80 KB.
 
 ## Templates
 
@@ -131,6 +150,17 @@ let palette = generate(&image, &Options::default());
 println!("{}", palette.colors[1].hex());
 let json = palette.to_json(path);
 ```
+
+The polaroid is available too:
+
+```rust
+use wail::{encode_png, render_polaroid};
+
+let picture = render_polaroid(&image, &palette, "forest walk");
+std::fs::write("forest-polaroid.png", encode_png(&picture))?;
+```
+
+`render_polaroid` returns an `Image`, and `encode_png` turns any `Image` into PNG bytes.
 
 `decode_file` shrinks the image so its longest side is about the given size. The binary uses 256. `Options` picks light mode and `--ansi` ordering through its `mode` and `order` fields. `to_json` returns the `colors.json` text with the path written as given, while the binary passes an absolute path. `colors_file`, `sequences` and `render_template` produce the other outputs.
 
