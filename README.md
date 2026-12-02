@@ -160,7 +160,7 @@ let picture = render_polaroid(&image, &palette, "forest walk");
 std::fs::write("forest-polaroid.png", encode_png(&picture))?;
 ```
 
-`render_polaroid` returns an `Image`, and `encode_png` turns any `Image` into PNG bytes.
+`render_polaroid` returns an `Image`, and `encode_png` turns an `Image` into PNG bytes. `encode_png` panics if the width or height is 0, which PNG does not allow, or if `pixels` holds fewer than `width * height` entries. Check those first when the image comes from somewhere other than wail.
 
 `decode_file` shrinks the image so its longest side is about the given size. The binary uses 256. `Options` picks light mode and `--ansi` ordering through its `mode` and `order` fields. `to_json` returns the `colors.json` text with the path written as given, while the binary passes an absolute path. `colors_file`, `sequences` and `render_template` produce the other outputs.
 
